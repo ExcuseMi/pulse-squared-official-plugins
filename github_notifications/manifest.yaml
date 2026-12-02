@@ -1,0 +1,99 @@
+# New GitHub notifications on the watch, read only (nothing is marked read on GitHub).
+id: github_notifications
+name: GitHub notifications
+version: 0.2.1
+# The plugin interface version it was written for.
+spi: 0.4.23
+description: New GitHub notifications on the watch, at most 3 at a time per source. Checks every 15 minutes and when the watch connects, as often as GitHub allows. The first check only records what is there. Needs a GitHub token with access to notifications; nothing is marked read on GitHub.
+author: ExcuseMi
+permissions:
+  events: [WATCH_CONNECTION_CHANGED]
+  actions: [watch.notify]
+  fetch: [api.github.com]
+  storage: true
+  timers: true
+# Each reason lands in one source; the person sets on/off, when and where per source.
+provides:
+  sources:
+    - id: reviews
+      name: source_reviews_name
+      description: source_reviews_description
+      kind: message
+    - id: updates
+      name: source_updates_name
+      description: source_updates_description
+      kind: message
+    - id: ci
+      name: source_ci_name
+      description: source_ci_description
+      kind: message
+settings:
+  - key: token
+    type: secret
+    label: token_label
+    description: token_description
+    shared: true
+    required: true
+  - key: participating
+    type: boolean
+    label: participating_label
+    description: participating_description
+    default: true
+  - key: skip_repos
+    type: text
+    label: skip_label
+    description: skip_description
+    default: ""
+strings:
+  en:
+    token_label: GitHub token
+    token_description: A fine-grained token, or a classic one with the notifications scope. Kept as a secret, never shown or logged.
+    participating_label: Only where I take part
+    participating_description: Only threads you are in (review asked, mentioned, assigned, your own, commented), not all watched repos.
+    source_reviews_name: Reviews and mentions
+    source_reviews_description: Review requests, mentions, team mentions and assignments.
+    source_updates_name: Comments and updates
+    source_updates_description: Comments, your own threads, state changes and the rest, except CI.
+    source_ci_name: CI
+    source_ci_description: CI runs (workflow results). Often many; turn off if you do not need them.
+    skip_label: Skip repos
+    skip_description: Comma separated, as owner/name or name. No notification from these.
+    app: GitHub
+    more: "+{count} more"
+    word_review_requested: Review
+    word_mention: Mention
+    word_assign: Assigned
+    word_team_mention: Team
+    word_author: Update
+    word_comment: Comment
+    word_ci_activity: CI
+    word_state_change: State
+    word_security_alert: Security
+    word_other: Update
+  nl:
+    plugin.name: GitHub-meldingen
+    plugin.description: Nieuwe GitHub-meldingen op het horloge, hooguit 3 tegelijk per bron. Kijkt elke 15 minuten en als het horloge verbindt, zo vaak als GitHub toestaat. De eerste keer wordt alleen onthouden wat er al is. Vraagt een GitHub-token met toegang tot meldingen; niets wordt op GitHub als gelezen gemarkeerd.
+    token_label: GitHub-token
+    token_description: Een fine-grained token, of een klassiek token met de scope notifications. Bewaard als geheim, nooit getoond of gelogd.
+    participating_label: Alleen waar ik meedoe
+    participating_description: Alleen threads waar je bij betrokken bent (review gevraagd, vermeld, toegewezen, van jou, gereageerd), niet alle gevolgde repo's.
+    source_reviews_name: Reviews en vermeldingen
+    source_reviews_description: Reviewverzoeken, vermeldingen, teamvermeldingen en toewijzingen.
+    source_updates_name: Reacties en updates
+    source_updates_description: Reacties, je eigen threads, statuswijzigingen en de rest, behalve CI.
+    source_ci_name: CI
+    source_ci_description: CI-runs (resultaten van workflows). Vaak veel; zet uit als je ze niet nodig hebt.
+    skip_label: Repo's overslaan
+    skip_description: Gescheiden door komma's, als eigenaar/naam of naam. Geen melding van deze.
+    app: GitHub
+    more: "+{count} meer"
+    word_review_requested: Review
+    word_mention: Vermelding
+    word_assign: Toegewezen
+    word_team_mention: Team
+    word_author: Update
+    word_comment: Reactie
+    word_ci_activity: CI
+    word_state_change: Status
+    word_security_alert: Beveiliging
+    word_other: Update
