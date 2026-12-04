@@ -4,7 +4,7 @@ name: GitHub notifications
 version: 0.2.1
 # The plugin interface version it was written for.
 spi: 0.4.23
-description: New GitHub notifications on the watch, at most 3 at a time per source. Checks every 15 minutes and when the watch connects, as often as GitHub allows. The first check only records what is there. Needs a GitHub token with access to notifications; nothing is marked read on GitHub.
+description: New GitHub notifications on the watch, at most 3 at a time of each kind. Checks every 15 minutes and when the watch connects, as often as GitHub allows. The first check only records what is there. Needs a GitHub token with access to notifications; nothing is marked read on GitHub.
 author: ExcuseMi
 permissions:
   events: [WATCH_CONNECTION_CHANGED]
@@ -72,7 +72,7 @@ strings:
     word_other: Update
   nl:
     plugin.name: GitHub-meldingen
-    plugin.description: Nieuwe GitHub-meldingen op het horloge, hooguit 3 tegelijk per bron. Kijkt elke 15 minuten en als het horloge verbindt, zo vaak als GitHub toestaat. De eerste keer wordt alleen onthouden wat er al is. Vraagt een GitHub-token met toegang tot meldingen; niets wordt op GitHub als gelezen gemarkeerd.
+    plugin.description: Nieuwe GitHub-meldingen op het horloge, hooguit 3 tegelijk van elke soort. Kijkt elke 15 minuten en als het horloge verbindt, zo vaak als GitHub toestaat. De eerste keer wordt alleen onthouden wat er al is. Vraagt een GitHub-token met toegang tot meldingen; niets wordt op GitHub als gelezen gemarkeerd.
     token_label: GitHub-token
     token_description: Een fine-grained token, of een klassiek token met de scope notifications. Bewaard als geheim, nooit getoond of gelogd.
     participating_label: Alleen waar ik meedoe
