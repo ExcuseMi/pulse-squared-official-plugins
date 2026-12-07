@@ -1,7 +1,7 @@
 # Weather on the watch and in your rules, from Open-Meteo (free, no account). A port of the app's built-in weather.
 id: weather
 name: Weather
-version: 0.1.0
+version: 0.1.1
 # The plugin interface version it was written for.
 spi: 0.4.26
 description: "Rain ahead, pollen and air quality on the watch, and weather conditions for your rules (rain within 15, 30 or 60 min, colder than, windy, poor air, pollen high). Uses the phone's coarse location (about 5 km) and the free Open-Meteo forecast, no account."

@@ -44,7 +44,7 @@ function plugin(opts = {}) {
   const lang = opts.dutch ? NL : EN;
   const h = {
     now: opts.now ?? at(9), store: opts.store ?? {}, timers: [], handlers: {}, sent: [], logs: [], requests: [],
-    conditions: {}, condSets: [], fired: [], shown: [], location: opts.location === undefined ? HERE : opts.location,
+    conditions: {}, condSets: [], delays: [], fired: [], shown: [], location: opts.location === undefined ? HERE : opts.location,
     route: opts.route ?? ((url) => ok(url.includes("air-quality") ? AIR : FORECAST)), off: opts.off ?? {},
   };
   class FakeDate extends Date {
@@ -69,6 +69,7 @@ function plugin(opts = {}) {
     triggers: { fire: (id, f) => h.fired.push({ id, f }) },
     ui: { show: (b) => h.shown.push(b) },
     every: (m, fn) => h.timers.push({ m, fn }),
+    after: (ms, fn) => { if (h.delays.length >= 4) throw new Error("more than 4 delays waiting"); h.delays.push({ ms, fn }); },
     on: (k, fn) => { h.handlers[k] = fn; },
     fetch: async (url, init) => {
       h.requests.push(url);
@@ -79,7 +80,11 @@ function plugin(opts = {}) {
   vm.createContext(ctx);
   vm.runInContext(code, ctx);
   h.ctx = ctx;
-  h.settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
+  // Waits for the run, then runs the delays it left (after()), each as a call of its own.
+  h.settle = async () => {
+    for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+    while (h.delays.length) h.delays.shift().fn();
+  };
   h.tick = async () => { h.timers[0].fn(); await h.settle(); };
   h.event = async (kind, e = {}) => { h.handlers[kind](e); await h.settle(); };
   h.later = (min) => { h.now += min * 60000; };
@@ -141,10 +146,10 @@ test("parity: requests are compact, coarse and only to Open-Meteo", () => {
   const p = { lat: 45, lon: 10.05 };
   const f = ctx.forecastUrl(p);
   assert.ok(f.startsWith("https://api.open-meteo.com/v1/forecast?latitude=45&longitude=10.05&"));
-  assert.ok(f.includes("minutely_15=precipitation&forecast_minutely_15=24") && f.includes("forecast_days=2") && f.includes("timeformat=unixtime"));
+  assert.ok(f.includes("minutely_15=precipitation&forecast_minutely_15=24") && f.includes("forecast_hours=30") && !f.includes("forecast_days") && f.includes("timeformat=unixtime"));
   const a = ctx.airUrl(p);
   assert.ok(a.startsWith("https://air-quality-api.open-meteo.com/v1/air-quality?latitude=45&longitude=10.05&"));
-  assert.ok(a.includes("european_aqi,alder_pollen,birch_pollen,grass_pollen,mugwort_pollen,olive_pollen,ragweed_pollen"));
+  assert.ok(a.includes("european_aqi,alder_pollen,birch_pollen,grass_pollen,mugwort_pollen,olive_pollen,ragweed_pollen") && a.includes("forecast_hours=24"));
   const r = ctx.rainUrl(p);
   assert.ok(r.includes("minutely_15=precipitation&forecast_minutely_15=8") && !r.includes("hourly"));
   const manifest = fs.readFileSync(new URL("manifest.yaml", dir), "utf8");
@@ -615,4 +620,55 @@ test("strings: EN and NL have the same keys; no banned words or long dashes", ()
     assert.ok(!/provider|\bsources?\b|\bfacts?\b|automation|\u2014/i.test(v), k + ": " + v);
   }
   assert.ok(!/\u2014/.test(code));
+});
+
+// ---------------- Time: the app stops a call over 200 ms on the phone (conditions.set is a write there) ----------------
+
+test("only changed conditions are set again; the first run after a start sets every one", async () => {
+  const h = plugin({ now: at(9, 20), settings: { morning: "06:00" } });
+  await h.tick();
+  assert.equal(h.condSets.length, 15);
+  h.later(5); // 09:25: nothing changed, nothing runs out within 25 min
+  await h.tick();
+  assert.equal(h.condSets.length, 15);
+  h.later(15); // 09:40: the rain facts (held to 09:50) are extended, the hourly ones end at 10:00 anyway
+  await h.tick();
+  assert.deepEqual(h.condSets.slice(15), ["rain_within_15", "rain_within_30", "rain_within_60"]);
+  const again = plugin({ now: at(9, 45), store: h.store, settings: { morning: "06:00" } });
+  await again.tick();
+  assert.equal(again.condSets.length, 15);
+});
+
+test("at most 4 conditions a call and for 50 ms; the rest a second later, in calls of their own", async () => {
+  const h = plugin({ now: at(9, 20), settings: { morning: "06:00" } });
+  h.timers[0].fn();
+  for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(h.condSets.length, 4);
+  assert.equal(h.delays.length, 1);
+  assert.equal(h.delays[0].ms, 1000);
+  h.delays.shift().fn();
+  assert.equal(h.condSets.length, 8);
+  // A slow app (20 ms a set): 3 a call.
+  h.ctx.conditions.set = (id) => { h.condSets.push(id); h.now += 20; };
+  h.delays.shift().fn();
+  assert.equal(h.condSets.length, 11);
+  await h.settle();
+  assert.equal(h.condSets.length, 15);
+  assert.equal(new Set(h.condSets).size, 15);
+});
+
+test("a run on a full Open-Meteo answer is quick (well under the phone's 200 ms)", async () => {
+  const forecast = fs.readFileSync(new URL("fixtures/full-forecast.json", import.meta.url), "utf8");
+  const air = fs.readFileSync(new URL("fixtures/full-air.json", import.meta.url), "utf8");
+  const start = JSON.parse(forecast).minutely_15.time[0] * 1000;
+  const times = [];
+  for (let i = 0; i < 5; i++) {
+    const h = plugin({ now: start + 5 * 60000, route: (url) => ok(url.includes("air-quality") ? air : forecast), settings: { morning: "00:00" } });
+    const t0 = performance.now();
+    await h.tick();
+    times.push(performance.now() - t0);
+    assert.ok(h.logs.some((l) => l.startsWith("fetched from Open-Meteo")), h.logs.join("\n"));
+    assert.equal(h.condSets.length, 15);
+  }
+  assert.ok(Math.max(...times) < 40, times.map((t) => t.toFixed(1)).join(", ") + " ms");
 });

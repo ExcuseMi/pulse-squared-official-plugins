@@ -5,7 +5,7 @@
 // twice within 10 minutes), the 15-minute rain steps once per quarter, then the conditions and the messages.
 // Only the phone's coarse location is used, rounded to 0.05 degree (about 5 km), and never logged.
 // Storage: "w" the kept forecast, "tried" the last ask, "rain" the rain steps, "backoff" the end of a rate limit,
-// "state" what was told, "run" the schedule, "facts" the last values (for the trigger).
+// "state" what was told, "run" the schedule, "facts" the last values (for the trigger), "held" what the app was given.
 
 const FORECAST = "https://api.open-meteo.com/v1/forecast";
 const AIR = "https://air-quality-api.open-meteo.com/v1/air-quality";
@@ -16,6 +16,11 @@ const TYPES = Object.keys(POLLEN);
 const MIN = 60000, QUARTER = 15 * MIN, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const MAX_AGE = 3 * HOUR, REFRESH = HOUR, SPACING = 10 * MIN, MARGIN = 20 * MIN, RATE_WAIT = HOUR;
 const MOVE_KM = 5, FAR_KM = 25;
+// Hours asked from the current one: a day of rain ahead plus the 3 h a forecast is kept; air to 22:00 plus those 3 h.
+const FORECAST_HOURS = 30, AIR_HOURS = 24;
+// Each conditions.set is a write in the app (10 to 50 ms on a phone, counted in the plugin's 200 ms a call): only the
+// changed ones and those running out within RESET, at most SETS a call and for SET_MS, the rest a second later.
+const RESET = 25 * MIN, SETS = 4, SET_MS = 50, SET_DELAY = 1000;
 const RAIN_MM = 0.2, RAIN_P = 60, RAIN_Q = 0.1, GUST = 50;
 const RAIN_MINUTES = [15, 30, 60], COLD = [0, 5, 10];
 const DAY_END = 22, DAY_FIRST = 8, DAY_LAST = 21, NOTES_FIRST = 7, LEAVE_HOURS = 12, LEAVE_GAP = 30 * MIN;
@@ -48,14 +53,14 @@ function km(a, b) {
 
 function forecastUrl(p) {
   return FORECAST + "?latitude=" + p.lat + "&longitude=" + p.lon + "&hourly=" + HOURLY +
-    "&minutely_15=precipitation&forecast_minutely_15=24&forecast_days=2&timezone=auto&timeformat=unixtime";
+    "&minutely_15=precipitation&forecast_minutely_15=24&forecast_hours=" + FORECAST_HOURS + "&timezone=auto&timeformat=unixtime";
 }
 function rainUrl(p) {
   return FORECAST + "?latitude=" + p.lat + "&longitude=" + p.lon + "&minutely_15=precipitation&forecast_minutely_15=8&timezone=auto&timeformat=unixtime";
 }
 function airUrl(p) {
   return AIR + "?latitude=" + p.lat + "&longitude=" + p.lon + "&hourly=european_aqi," + TYPES.map((t) => t + "_pollen").join(",") +
-    "&forecast_days=2&timezone=auto&timeformat=unixtime";
+    "&forecast_hours=" + AIR_HOURS + "&timezone=auto&timeformat=unixtime";
 }
 
 // ---- Parsing: null for an answer that is not Open-Meteo's shape ----
@@ -437,16 +442,54 @@ function send(messages) {
   }
 }
 
+// "facts" the values of the last run (the trigger and the log), "held" what the app has: [value, until] by id. The
+// first run after a start sets every one: the app may have dropped them (turned off and on).
+let toSet = {};
+let flushing = false, started = false;
+
+function needsSet(held, f, now) {
+  const v = f ? f.value : null;
+  if (held === undefined) return true;
+  if (held === null) return v !== null;
+  if (held[0] !== v) return true;
+  return v !== null && f.until > held[1] && held[1] - now < RESET;
+}
+
+function flushSets() {
+  flushing = false;
+  const ids = Object.keys(toSet);
+  if (!ids.length) return;
+  const held = get("held", {});
+  const start = Date.now();
+  let done = 0;
+  for (const id of ids) {
+    if (done >= SETS || (done > 0 && Date.now() - start >= SET_MS)) break;
+    const f = toSet[id];
+    delete toSet[id];
+    const now = Date.now();
+    if (f && f.until <= now) continue;
+    if (f) conditions.set(id, f.value, { validMinutes: Math.min(10080, Math.max(1, Math.ceil((f.until - now) / MIN))) });
+    else conditions.set(id, null);
+    held[id] = f ? [f.value, f.until] : null;
+    done++;
+  }
+  storage.set("held", held);
+  if (!Object.keys(toSet).length) return;
+  try { after(SET_DELAY, flushSets); flushing = true; } catch (e) { log("conditions: " + Object.keys(toSet).length + " left for the next run (" + e.message + ")"); toSet = {}; }
+}
+
 function publish(facts, now) {
   const before = get("facts", {});
+  const held = started ? get("held", {}) : {};
+  started = true;
   const values = {};
   const changed = [];
   for (const id of IDS) {
     const f = facts[id];
     const v = f ? f.value : null;
     values[id] = v;
-    if (f) conditions.set(id, v, { validMinutes: Math.min(10080, Math.max(1, Math.ceil((f.until - now) / MIN))) });
-    else conditions.set(id, null);
+    if (needsSet(held[id], f, now)) toSet[id] = f;
+    else delete toSet[id];
     if (before[id] !== v) changed.push(id + " " + (v === true ? "yes" : v === false ? "no" : "unknown"));
   }
   storage.set("facts", values);
@@ -455,6 +498,7 @@ function publish(facts, now) {
     triggers.fire("rain_soon");
     log("trigger rain_soon: rain within 15 min");
   }
+  if (!flushing) flushSets();
 }
 
 function yesNo(f) { return f ? t(f.value ? "yes" : "no") : t("unknown"); }
