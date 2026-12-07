@@ -1,0 +1,43 @@
+# Weather
+
+Rain ahead, pollen and air quality on the watch, and weather conditions for When rules, from the free Open-Meteo
+forecast (no account; "Weather data by Open-Meteo.com", CC BY 4.0). A port of the app's built-in weather.
+
+- Conditions (same ids as the built-in): `rain_within_15`, `_30`, `_60`; `colder_than_0`, `_5`, `_10`; `windy` (gusts
+  from 50 km/h); `air_poor` (European AQI over 60); `pollen_high` and `pollen_high_<alder|birch|grass|mugwort|olive|ragweed>`.
+  Unknown (not "no") without a fresh forecast (older than 3 h) or data for now.
+- Trigger `rain_soon`: Rain within 15 min turns yes.
+- Messages: `rain_ahead` (morning check at the set time, rain starting at the next hour between 08:00 and 21:59,
+  leaving home or an area at most every 30 min; each spell once) and `pollen_air` (high pollen, poor air quality,
+  once a day each from 07:00, about the rest of the day until 22:00).
+- Network: only `api.open-meteo.com` and `air-quality-api.open-meteo.com`. The forecast at most hourly (sooner after
+  a move over 5 km, never twice within 10 min); the 15-minute rain steps once per quarter. The phone's coarse location
+  is rounded to 0.05 degree (about 5 km) and never logged.
+- Failures: offline or HTTP errors keep the kept forecast (within 25 km) and try again after 10 min; an answer that is
+  not Open-Meteo's is a failure; no location uses the kept forecast; HTTP 429 waits its Retry-After (at most 6 h) or 1 h.
+
+## Differences from the built-in weather
+
+Parity was checked by running the inputs and expected values of the app's own weather tests (facts, rain ahead,
+pollen, air quality, parsing, schedule, rain check) against this plugin: `test/weather.test.mjs`. Where it differs:
+
+1. The rain check (15-minute steps) runs every quarter while the plugin is on; the built-in runs it only while a
+   routine or rule uses a rain condition (a plugin cannot see that). About 4 small requests an hour more.
+2. Timing: the plugin runs on the app's 15-minute timer (in the background up to 15 min late) and when the watch
+   connects; the built-in has an exact alarm just after each quarter. Rain conditions and the trigger can come later.
+3. Day boundaries (08:00, 22:00, the morning check, the date of a day) use the forecast place's UTC offset, not the
+   phone's time zone. The same unless the phone and the place differ, or a DST change falls in the 2 days. Clock
+   times in messages use the app's format (time zone, 12/24 h) like the built-in.
+4. Location comes from the plugin's `PHONE_LOCATION` permission (2 decimals), then rounded to 0.05 like the built-in.
+5. Requests leave out wind speed, PM2.5 and PM10 (no condition or message uses them).
+6. HTTP 429 waits its Retry-After or an hour (built-in: any failure, 10 min). After a failed, spaced or rate-limited
+   forecast load no rain check runs in the same run (built-in asks anyway).
+7. "Colder than" names show both units ("0 °C (32 °F)"); the built-in shows the app's unit. Conditions show under the
+   plugin's name, without the built-in's groups (Rain, Temperature, Pollen, Wind and air).
+8. Messages: kind generic (built-in `weather.<source>`). The plugin API has no alert pattern option, so the pattern
+   is what the person set for each message kind (list, normal, important, urgent), as for any plugin.
+9. While on, it always fetches hourly; the built-in fetches only while one of its messages is on or a rule uses it.
+10. Morning check time is a choice of half hours from 05:00 to 12:00 (built-in: any time).
+11. Log: one line with the conditions that changed (built-in: a line per fact after each fetch). No Remote help part.
+12. Its page shows the temperature now, the main conditions and the Open-Meteo credit; the built-in page also had the
+    location state, last fetch and settings (the settings are on the plugin's page here).

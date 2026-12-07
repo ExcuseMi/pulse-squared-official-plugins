@@ -1,0 +1,253 @@
+# Weather on the watch and in your rules, from Open-Meteo (free, no account). A port of the app's built-in weather.
+id: weather
+name: Weather
+version: 0.1.0
+# The plugin interface version it was written for.
+spi: 0.4.26
+description: "Rain ahead, pollen and air quality on the watch, and weather conditions for your rules (rain within 15, 30 or 60 min, colder than, windy, poor air, pollen high). Uses the phone's coarse location (about 5 km) and the free Open-Meteo forecast, no account."
+author: ExcuseMi
+permissions:
+  events: [WATCH_CONNECTION_CHANGED, HOME_LEFT, AREA_LEFT]
+  actions: [watch.notify]
+  fetch: [api.open-meteo.com, air-quality-api.open-meteo.com]
+  reads: [PHONE_LOCATION]
+  storage: true
+  timers: true
+provides:
+  sources:
+    - id: rain_ahead
+      name: src_rain_name
+      description: src_rain_description
+      kind: generic
+    - id: pollen_air
+      name: src_air_name
+      description: src_air_description
+      kind: generic
+  conditions:
+    - id: rain_within_15
+      name: c_rain_within_15
+      description: c_rain_description
+      validMinutes: 60
+    - id: rain_within_30
+      name: c_rain_within_30
+      description: c_rain_description
+      validMinutes: 60
+    - id: rain_within_60
+      name: c_rain_within_60
+      description: c_rain_description
+      validMinutes: 60
+    - id: colder_than_0
+      name: c_colder_than_0
+      description: c_hour_description
+      validMinutes: 60
+    - id: colder_than_5
+      name: c_colder_than_5
+      description: c_hour_description
+      validMinutes: 60
+    - id: colder_than_10
+      name: c_colder_than_10
+      description: c_hour_description
+      validMinutes: 60
+    - id: windy
+      name: c_windy
+      description: c_hour_description
+      validMinutes: 60
+    - id: air_poor
+      name: c_air_poor
+      description: c_hour_description
+      validMinutes: 60
+    - id: pollen_high
+      name: c_pollen_high
+      description: c_pollen_description
+      validMinutes: 60
+    - id: pollen_high_alder
+      name: c_pollen_high_alder
+      description: c_pollen_description
+      validMinutes: 60
+    - id: pollen_high_birch
+      name: c_pollen_high_birch
+      description: c_pollen_description
+      validMinutes: 60
+    - id: pollen_high_grass
+      name: c_pollen_high_grass
+      description: c_pollen_description
+      validMinutes: 60
+    - id: pollen_high_mugwort
+      name: c_pollen_high_mugwort
+      description: c_pollen_description
+      validMinutes: 60
+    - id: pollen_high_olive
+      name: c_pollen_high_olive
+      description: c_pollen_description
+      validMinutes: 60
+    - id: pollen_high_ragweed
+      name: c_pollen_high_ragweed
+      description: c_pollen_description
+      validMinutes: 60
+  triggers:
+    - id: rain_soon
+      name: trigger_name
+      description: trigger_description
+settings:
+  - key: morning
+    type: choice
+    label: morning_label
+    description: morning_description
+    default: "08:00"
+    options: ["05:00", "05:30", "06:00", "06:30", "07:00", "07:30", "08:00", "08:30", "09:00", "09:30", "10:00", "10:30", "11:00", "11:30", "12:00"]
+  - key: say_dry
+    type: boolean
+    label: say_dry_label
+    description: say_dry_description
+    default: false
+strings:
+  en:
+    plugin.name: "Weather"
+    app: "Weather"
+    title: "Weather"
+    rain: "Rain"
+    snow: "Snow"
+    rain_from: "{what} from {from}"
+    rain_span: "{what} {from} to {to}"
+    rain_now: "{what} now"
+    rain_now_until: "{what} now to {to}"
+    rain_soon: "{what} in {minutes} min"
+    dry: "Dry all day"
+    pollen_title: "Pollen"
+    pollen_one: "High {type} pollen today"
+    pollen_many: "High pollen today: {types}"
+    pollen_one_alder: "alder"
+    pollen_one_birch: "birch"
+    pollen_one_grass: "grass"
+    pollen_one_mugwort: "mugwort"
+    pollen_one_olive: "olive"
+    pollen_one_ragweed: "ragweed"
+    pollen_alder: "alder"
+    pollen_birch: "birch"
+    pollen_grass: "grass"
+    pollen_mugwort: "mugwort"
+    pollen_olive: "olive"
+    pollen_ragweed: "ragweed"
+    air_title: "Air quality"
+    air_poor: "Poor air quality today"
+    air_very_poor: "Very poor air quality today"
+    reason_morning: "morning check"
+    reason_soon: "rain within the hour"
+    reason_left_home: "left home"
+    reason_left_area: "left an area"
+    reason_pollen: "high pollen"
+    reason_air: "poor air quality"
+    src_rain_name: "Rain ahead"
+    src_rain_description: "Rain or snow on its way: in the morning for the day, within the hour, and when you leave home or an area"
+    src_air_name: "Pollen and air quality"
+    src_air_description: "High pollen or poor air quality, once a day"
+    c_rain_within_15: "Rain within 15 min"
+    c_rain_within_30: "Rain within 30 min"
+    c_rain_within_60: "Rain within 60 min"
+    c_colder_than_0: "Colder than 0 °C (32 °F)"
+    c_colder_than_5: "Colder than 5 °C (41 °F)"
+    c_colder_than_10: "Colder than 10 °C (50 °F)"
+    c_windy: "Windy (gusts from 50 km/h)"
+    c_air_poor: "Air quality poor or worse"
+    c_pollen_high: "Pollen high (any kind)"
+    c_rain_description: "Rain or snow in this window, from the 15-minute forecast where there is one, else the hourly one"
+    c_hour_description: "This hour's forecast"
+    c_pollen_description: "This hour, at the high band or more (Europe only)"
+    c_pollen_high_alder: "Pollen high: alder"
+    c_pollen_high_birch: "Pollen high: birch"
+    c_pollen_high_grass: "Pollen high: grass"
+    c_pollen_high_mugwort: "Pollen high: mugwort"
+    c_pollen_high_olive: "Pollen high: olive"
+    c_pollen_high_ragweed: "Pollen high: ragweed"
+    trigger_name: "Rain starts within 15 min"
+    trigger_description: "When Rain within 15 min turns yes"
+    morning_label: "Morning check at"
+    morning_description: "The rain or snow of the rest of the day, until 22:00"
+    say_dry_label: "Also say when it stays dry"
+    say_dry_description: "In the morning check, Dry all day when no rain or snow is coming"
+    yes: "Yes"
+    no: "No"
+    unknown: "Not known"
+    ui_now: "Now"
+    ui_updated: "Forecast of {time}"
+    ui_conditions: "Conditions"
+    ui_no_location: "The phone has no recent location: allow this plugin the phone's location, or wait for one"
+    ui_failed: "Open-Meteo did not answer; trying again in 10 minutes"
+    ui_rate_limited: "Open-Meteo asked to wait; trying again later"
+    ui_credit: "Weather data by Open-Meteo.com"
+    plugin.description: "Rain ahead, pollen and air quality on the watch, and weather conditions for your rules (rain within 15, 30 or 60 min, colder than, windy, poor air, pollen high). Uses the phone's coarse location (about 5 km) and the free Open-Meteo forecast, no account."
+  nl:
+    plugin.name: "Weer"
+    plugin.description: "Regen op komst, pollen en luchtkwaliteit op het horloge, en weervoorwaarden voor je regels (regen binnen 15, 30 of 60 min, kouder dan, winderig, slechte lucht, veel pollen). Gebruikt de grove locatie van de telefoon (zo'n 5 km) en de gratis verwachting van Open-Meteo, zonder account."
+    app: "Weer"
+    title: "Weer"
+    rain: "Regen"
+    snow: "Sneeuw"
+    rain_from: "{what} vanaf {from}"
+    rain_span: "{what} {from} tot {to}"
+    rain_now: "{what} nu"
+    rain_now_until: "{what} nu tot {to}"
+    rain_soon: "{what} over {minutes} min"
+    dry: "Droog de hele dag"
+    pollen_title: "Pollen"
+    pollen_one: "Veel {type} vandaag"
+    pollen_many: "Veel pollen vandaag: {types}"
+    pollen_one_alder: "elzenpollen"
+    pollen_one_birch: "berkenpollen"
+    pollen_one_grass: "graspollen"
+    pollen_one_mugwort: "bijvoetpollen"
+    pollen_one_olive: "olijfpollen"
+    pollen_one_ragweed: "ambrosiapollen"
+    pollen_alder: "els"
+    pollen_birch: "berk"
+    pollen_grass: "gras"
+    pollen_mugwort: "bijvoet"
+    pollen_olive: "olijf"
+    pollen_ragweed: "ambrosia"
+    air_title: "Luchtkwaliteit"
+    air_poor: "Slechte luchtkwaliteit vandaag"
+    air_very_poor: "Zeer slechte luchtkwaliteit vandaag"
+    reason_morning: "ochtendcheck"
+    reason_soon: "regen binnen het uur"
+    reason_left_home: "van huis vertrokken"
+    reason_left_area: "gebied verlaten"
+    reason_pollen: "veel pollen"
+    reason_air: "slechte luchtkwaliteit"
+    src_rain_name: "Regen op komst"
+    src_rain_description: "Regen of sneeuw op komst: 's ochtends voor de dag, binnen het uur, en als je van huis of uit een gebied vertrekt"
+    src_air_name: "Pollen en luchtkwaliteit"
+    src_air_description: "Veel pollen of slechte luchtkwaliteit, één keer per dag"
+    c_rain_within_15: "Regen binnen 15 min"
+    c_rain_within_30: "Regen binnen 30 min"
+    c_rain_within_60: "Regen binnen 60 min"
+    c_colder_than_0: "Kouder dan 0 °C (32 °F)"
+    c_colder_than_5: "Kouder dan 5 °C (41 °F)"
+    c_colder_than_10: "Kouder dan 10 °C (50 °F)"
+    c_windy: "Winderig (windstoten vanaf 50 km/u)"
+    c_air_poor: "Luchtkwaliteit slecht of erger"
+    c_pollen_high: "Veel pollen (elke soort)"
+    c_rain_description: "Regen of sneeuw in deze tijd, uit de verwachting per kwartier waar die er is, anders per uur"
+    c_hour_description: "De verwachting van dit uur"
+    c_pollen_description: "Dit uur, vanaf de band hoog (alleen Europa)"
+    c_pollen_high_alder: "Veel pollen: els"
+    c_pollen_high_birch: "Veel pollen: berk"
+    c_pollen_high_grass: "Veel pollen: gras"
+    c_pollen_high_mugwort: "Veel pollen: bijvoet"
+    c_pollen_high_olive: "Veel pollen: olijf"
+    c_pollen_high_ragweed: "Veel pollen: ambrosia"
+    trigger_name: "Binnen 15 min begint het te regenen"
+    trigger_description: "Als Regen binnen 15 min ja wordt"
+    morning_label: "Ochtendcheck om"
+    morning_description: "De regen of sneeuw van de rest van de dag, tot 22:00"
+    say_dry_label: "Ook melden als het droog blijft"
+    say_dry_description: "In de ochtendcheck Droog de hele dag als er geen regen of sneeuw komt"
+    yes: "Ja"
+    no: "Nee"
+    unknown: "Onbekend"
+    ui_now: "Nu"
+    ui_updated: "Verwachting van {time}"
+    ui_conditions: "Voorwaarden"
+    ui_no_location: "De telefoon heeft geen recente locatie: geef deze plug-in de locatie van de telefoon, of wacht op een locatie"
+    ui_failed: "Open-Meteo antwoordde niet; over 10 minuten opnieuw"
+    ui_rate_limited: "Open-Meteo vroeg om te wachten; later opnieuw"
+    ui_credit: "Weergegevens van Open-Meteo.com"
