@@ -20,7 +20,7 @@ const KEEP_DAYS = 60;
 const CHART_DAYS = 30;
 const BACKFILL_PER_RUN = 2;
 const PROMPT_GAP_MS = 2 * 3600000;
-const NIGHT_FROM = 22, NIGHT_TO = 8; // no prompt from 22:00 to 08:00
+const NIGHT_FROM = 22, NIGHT_TO = 9; // no prompt from 22:00 to 09:00
 const NORMAL_MIN = 7, NORMAL_MAX = 30;
 const LEVELS = ["calm", "low", "medium", "high"];
 
