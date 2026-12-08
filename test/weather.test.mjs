@@ -427,7 +427,7 @@ test("a tick fetches forecast and air, sets every condition with its validity, s
   assert.ok(h.requests[0].startsWith("https://api.open-meteo.com/v1/forecast?latitude=45&longitude=10&"));
   assert.ok(h.requests[1].startsWith("https://air-quality-api.open-meteo.com/"));
   assert.equal(h.condSets.length, 15);
-  assert.deepEqual(h.conditions.colder_than_10, { value: true, validMinutes: 40 });
+  assert.deepEqual(h.conditions.colder_than_10, { value: true, validMinutes: 60 });
   // The rain facts hold until the next quarter (09:30) plus 20 min.
   assert.deepEqual(h.conditions.rain_within_30, { value: false, validMinutes: 30 });
   assert.equal(h.conditions.pollen_high_olive.value, null);
@@ -577,7 +577,14 @@ test("service down with kept data: the kept forecast is used while it is fresh",
   await h.tick();
   assert.ok(h.logs.some((l) => l === "forecast failed: no answer (kept data 65 min old), using kept data 65 min old"));
   assert.equal(h.conditions.colder_than_10.value, false); // 10:00 is 10.0 degrees
-  assert.equal(h.conditions.colder_than_10.validMinutes, 55);
+  assert.equal(h.conditions.colder_than_10.validMinutes, 75);
+  noCoordinates(h);
+});
+
+test("an hourly fact holds 20 min past its hour, so a run after the hour renews it before it runs out", async () => {
+  const h = plugin({ now: at(9, 50), settings: { morning: "06:00" } });
+  await h.tick();
+  assert.equal(h.conditions.colder_than_10.validMinutes, 30); // 10:20
   noCoordinates(h);
 });
 

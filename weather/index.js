@@ -190,6 +190,14 @@ function merge(w, rain) {
   return Object.assign({}, w, { quarters: w.quarters.filter((q) => q.t < first).concat(rain.quarters, w.quarters.filter((q) => q.t > last)) });
 }
 
+// Runs are every 15 minutes from the plugin's start, not on the hour: a fact for this hour stays 20 min past its end,
+// so the next run gives the new hour's value before the old one runs out (up to one run on the last hour's value).
+function outlast(facts) {
+  const out = {};
+  for (const id of Object.keys(facts)) out[id] = facts[id] && { value: facts[id].value, until: facts[id].until + MARGIN };
+  return out;
+}
+
 function hold(facts, holdUntil) {
   if (holdUntil == null) return facts;
   const out = Object.assign({}, facts);
@@ -552,7 +560,7 @@ async function tick(why) {
   const w = merge(l.w, r.data || get("rain", null));
   const asked = w ? latest(r.data && km(r.data, w) <= MOVE_KM ? r.data.at : null, w.at) : null;
   const holdUntil = asked != null && validUntil(asked) > now ? validUntil(asked) : null;
-  const facts = hold(factSet(w, now), holdUntil);
+  const facts = hold(outlast(factSet(w, now)), holdUntil);
   publish(facts, now);
   const trouble = l.kind === "no_location" ? "ui_no_location" : l.kind === "rate_limited" ? "ui_rate_limited" : l.kind === "failed" && !l.w ? "ui_failed" : null;
   show(w, facts, trouble, now);
