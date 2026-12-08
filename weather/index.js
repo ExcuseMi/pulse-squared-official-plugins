@@ -1,5 +1,5 @@
-// Weather from Open-Meteo (free, no account): conditions for When rules, the trigger "Rain starts within 15 min", and
-// two kinds of messages: Rain ahead (the morning check, rain within the hour, leaving home or an area) and Pollen and
+// Weather from Open-Meteo (free, no account): conditions for When rules, the trigger "Rain starts soon", and
+// two kinds of messages: Rain ahead (the morning check, rain soon, leaving home or an area) and Pollen and
 // air quality (once a day each). A port of the app's built-in weather; the README lists where it differs.
 // Every 15 minutes (and when the watch connects): the forecast at most hourly (sooner after a move over 5 km, never
 // twice within 10 minutes), the 15-minute rain steps once per quarter, then the conditions and the messages.
@@ -207,6 +207,9 @@ function local(ms, off) { const d = new Date(ms + off * 1000); return { hour: d.
 function atHour(now, hour, off) { return Math.floor((now + off * 1000) / DAY) * DAY - off * 1000 + hour * HOUR; }
 function hhmm(sec, off) { const l = local(sec * 1000, off); return String(l.hour).padStart(2, "0") + ":" + String(l.minute).padStart(2, "0"); }
 
+// How early (setting how_early, "15 min", "30 min" or "60 min"): when rain soon is told and the trigger fires.
+function howEarly() { const m = parseInt(settings.how_early, 10); return RAIN_MINUTES.includes(m) ? m : 60; }
+
 // ---- Rain ahead (the app's RainAhead, from the rain_ahead plugin) ----
 
 function ahead(w, now) {
@@ -267,19 +270,41 @@ function morning(w, now, state, sayDry, off) {
     "morning check: " + found.length + " spell(s) before " + DAY_END + ":00, first " + spellText(s, off));
 }
 
-function daytime(w, now, state, off) {
+// When rain or snow starts within lead minutes: the 15-minute steps when they cover the window, else the hours. A time
+// in ms (now or before: it is wet now), null when dry, undefined when the forecast does not cover it.
+function rainStart(w, now, lead) {
+  const end = now + lead * MIN;
+  const qs = w.quarters.filter((q) => q.t * 1000 + QUARTER > now && q.t * 1000 < end);
+  const covered = qs.length > 0 && qs[0].t * 1000 <= now && qs[qs.length - 1].t * 1000 + QUARTER >= end && qs.every((q) => q.mm !== null);
+  if (covered) { const q = qs.find((x) => x.mm >= RAIN_Q); return q ? q.t * 1000 : null; }
+  const hs = w.hours.filter((h) => h.t * 1000 + HOUR > now && h.t * 1000 < end);
+  if (!hs.length || hs[0].t * 1000 > now || hs[hs.length - 1].t * 1000 + HOUR < end) return undefined;
+  const h = hs.find((x) => wet(x));
+  return h ? h.t * 1000 : null;
+}
+
+// Rain soon: rain or snow starting within How early (15, 30 or 60 min) between 08:00 and 21:59, dry now;
+// once per spell (the hours from the one it starts in, as the morning and leaving checks mark them).
+function soonStep(w, now, state, off, lead) {
   const l = local(now, off);
-  if (l.hour < DAY_FIRST || l.hour > DAY_LAST) return step([], state, "daytime check: outside " + DAY_FIRST + ":00 to " + DAY_LAST + ":59");
-  const hours = ahead(w, now);
-  if (!hours) return step([], state, "daytime check: forecast does not reach now");
-  const next = hours[1];
-  if (!next || !wet(next) || wet(hours[0])) return step([], state, "daytime check: no rain starting at the next hour");
-  if (state.announced.includes(next.t)) return step([], state, "daytime check: spell at " + hhmm(next.t, off) + " already told");
-  const s = spells(hours, hours[0].t + 86400).find((x) => x.from === next.t);
-  if (!s) return step([], state, "daytime check: no spell");
-  const minutes = Math.max(1, 60 - l.minute);
-  return step([rainMsg(t("rain_soon", { what: what(s.snow), minutes }), "spell:" + s.from, s.from * 1000, t("reason_soon"))],
-    mark(hours, s, now, state, off), "daytime check: " + spellText(s, off) + " in " + minutes + " min");
+  if (l.hour < DAY_FIRST || l.hour > DAY_LAST) return step([], state, "rain soon: outside " + DAY_FIRST + ":00 to " + DAY_LAST + ":59");
+  const hours = fresh(w, now) ? ahead(w, now) : null;
+  if (!hours) return step([], state, "rain soon: no fresh forecast for now");
+  const start = rainStart(w, now, lead);
+  if (start === undefined) return step([], state, "rain soon: forecast does not cover the next " + lead + " min");
+  if (start === null) return step([], state, "rain soon: dry for the next " + lead + " min");
+  if (start <= now) return step([], state, "rain soon: wet now");
+  const h = hours.find((x) => x.t * 1000 <= start && start < x.t * 1000 + HOUR);
+  const from = h ? h.t : Math.floor(start / HOUR) * 3600;
+  if (state.announced.includes(from)) return step([], state, "rain soon: spell at " + hhmm(from, off) + " already told");
+  const snow = !!h && (h.snow ?? 0) > 0;
+  const minutes = Math.max(1, Math.ceil((start - now) / MIN));
+  // A spell of the 15-minute steps may start in an hour that is dry by the hours: the hours' spell after it is the same.
+  let marked = mark(hours, { from: from + 3600 }, now, mark(hours, { from }, now, state, off), off);
+  if (h && wet(h)) marked = mark(hours, { from }, now, state, off);
+  if (!marked.announced.includes(from)) marked = Object.assign({}, marked, { announced: marked.announced.concat(from).sort((x, y) => x - y) });
+  return step([rainMsg(t("rain_soon", { what: what(snow), minutes }), "spell:" + from, start, t("reason_soon", { minutes: lead }))],
+    marked, "rain soon: " + (snow ? "snow" : "rain") + " at " + hhmm(start / 1000, off) + ", in " + minutes + " min (how early " + lead + ")");
 }
 
 function leavingStep(w, now, state, why, reason, off) {
@@ -494,9 +519,10 @@ function publish(facts, now) {
   }
   storage.set("facts", values);
   if (changed.length) log("conditions: " + changed.join(", "));
-  if (values.rain_within_15 === true && before.rain_within_15 !== true) {
+  const lead = howEarly(), id = "rain_within_" + lead;
+  if (values[id] === true && before[id] !== true) {
     triggers.fire("rain_soon");
-    log("trigger rain_soon: rain within 15 min");
+    log("trigger rain_soon: rain within " + lead + " min");
   }
   if (!flushing) flushSets();
 }
@@ -545,9 +571,15 @@ async function tick(why) {
       run.morningDay = local(now, off).day;
     } else log("morning check skipped, no forecast (" + why + ")");
   }
+  if (w && rainOn) {
+    const s = soonStep(w, now, getState(), off, howEarly());
+    log(s.note + (s.messages.length ? " -> message " + s.messages[0].key : ""));
+    storage.set("state", s.state);
+    out.push(...s.messages);
+  }
   if (w && hourlyDue(run.lastHourly, now)) {
     let state = getState();
-    for (const f of [daytime, pollenStep, airStep]) {
+    for (const f of [pollenStep, airStep]) {
       const s = f(w, now, state, off);
       log(s.note + (s.messages.length ? " -> " + s.messages.map((m) => "message " + m.key).join(", ") : ""));
       state = s.state;

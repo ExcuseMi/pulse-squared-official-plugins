@@ -1,7 +1,7 @@
 # Weather on the watch and in your rules, from Open-Meteo (free, no account). A port of the app's built-in weather.
 id: weather
 name: Weather
-version: 0.1.1
+version: 0.1.2
 # The plugin interface version it was written for.
 spi: 0.4.26
 description: "Rain ahead, pollen and air quality on the watch, and weather conditions for your rules (rain within 15, 30 or 60 min, colder than, windy, poor air, pollen high). Uses the phone's coarse location (about 5 km) and the free Open-Meteo forecast, no account."
@@ -94,12 +94,18 @@ settings:
     label: morning_label
     description: morning_description
     default: "08:00"
-    options: ["05:00", "05:30", "06:00", "06:30", "07:00", "07:30", "08:00", "08:30", "09:00", "09:30", "10:00", "10:30", "11:00", "11:30", "12:00"]
+    options: ["06:00", "06:30", "07:00", "07:30", "08:00", "08:30", "09:00", "09:30", "10:00"]
   - key: say_dry
     type: boolean
     label: say_dry_label
     description: say_dry_description
     default: false
+  - key: how_early
+    type: choice
+    label: how_early_label
+    description: how_early_description
+    default: "60 min"
+    options: ["15 min", "30 min", "60 min"]
 strings:
   en:
     plugin.name: "Weather"
@@ -132,13 +138,13 @@ strings:
     air_poor: "Poor air quality today"
     air_very_poor: "Very poor air quality today"
     reason_morning: "morning check"
-    reason_soon: "rain within the hour"
+    reason_soon: "rain within {minutes} min"
     reason_left_home: "left home"
     reason_left_area: "left an area"
     reason_pollen: "high pollen"
     reason_air: "poor air quality"
     src_rain_name: "Rain ahead"
-    src_rain_description: "Rain or snow on its way: in the morning for the day, within the hour, and when you leave home or an area"
+    src_rain_description: "Rain or snow on its way: in the morning for the day, shortly before it starts (How early before rain), and when you leave home or an area"
     src_air_name: "Pollen and air quality"
     src_air_description: "High pollen or poor air quality, once a day"
     c_rain_within_15: "Rain within 15 min"
@@ -159,12 +165,14 @@ strings:
     c_pollen_high_mugwort: "Pollen high: mugwort"
     c_pollen_high_olive: "Pollen high: olive"
     c_pollen_high_ragweed: "Pollen high: ragweed"
-    trigger_name: "Rain starts within 15 min"
-    trigger_description: "When Rain within 15 min turns yes"
+    trigger_name: "Rain starts soon"
+    trigger_description: "When rain or snow comes within How early before rain (15, 30 or 60 min, 60 unless set)"
     morning_label: "Morning check at"
     morning_description: "The rain or snow of the rest of the day, until 22:00"
     say_dry_label: "Also say when it stays dry"
     say_dry_description: "In the morning check, Dry all day when no rain or snow is coming"
+    how_early_label: "How early before rain"
+    how_early_description: "Rain ahead tells rain or snow this long before it starts (08:00 to 22:00), and Rain starts soon fires then"
     yes: "Yes"
     no: "No"
     unknown: "Not known"
@@ -208,13 +216,13 @@ strings:
     air_poor: "Slechte luchtkwaliteit vandaag"
     air_very_poor: "Zeer slechte luchtkwaliteit vandaag"
     reason_morning: "ochtendcheck"
-    reason_soon: "regen binnen het uur"
+    reason_soon: "regen binnen {minutes} min"
     reason_left_home: "van huis vertrokken"
     reason_left_area: "gebied verlaten"
     reason_pollen: "veel pollen"
     reason_air: "slechte luchtkwaliteit"
     src_rain_name: "Regen op komst"
-    src_rain_description: "Regen of sneeuw op komst: 's ochtends voor de dag, binnen het uur, en als je van huis of uit een gebied vertrekt"
+    src_rain_description: "Regen of sneeuw op komst: 's ochtends voor de dag, kort voordat het begint (Hoe vroeg voor regen), en als je van huis of uit een gebied vertrekt"
     src_air_name: "Pollen en luchtkwaliteit"
     src_air_description: "Veel pollen of slechte luchtkwaliteit, één keer per dag"
     c_rain_within_15: "Regen binnen 15 min"
@@ -235,12 +243,14 @@ strings:
     c_pollen_high_mugwort: "Veel pollen: bijvoet"
     c_pollen_high_olive: "Veel pollen: olijf"
     c_pollen_high_ragweed: "Veel pollen: ambrosia"
-    trigger_name: "Binnen 15 min begint het te regenen"
-    trigger_description: "Als Regen binnen 15 min ja wordt"
+    trigger_name: "Het gaat zo regenen"
+    trigger_description: "Als er regen of sneeuw komt binnen Hoe vroeg voor regen (15, 30 of 60 min, 60 tenzij anders gezet)"
     morning_label: "Ochtendcheck om"
     morning_description: "De regen of sneeuw van de rest van de dag, tot 22:00"
     say_dry_label: "Ook melden als het droog blijft"
     say_dry_description: "In de ochtendcheck Droog de hele dag als er geen regen of sneeuw komt"
+    how_early_label: "Hoe vroeg voor regen"
+    how_early_description: "Regen op komst meldt regen of sneeuw zo lang voordat het begint (08:00 tot 22:00), en Het gaat zo regenen gaat dan af"
     yes: "Ja"
     no: "Nee"
     unknown: "Onbekend"

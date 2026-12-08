@@ -6,10 +6,11 @@ forecast (no account; "Weather data by Open-Meteo.com", CC BY 4.0). A port of th
 - Conditions (same ids as the built-in): `rain_within_15`, `_30`, `_60`; `colder_than_0`, `_5`, `_10`; `windy` (gusts
   from 50 km/h); `air_poor` (European AQI over 60); `pollen_high` and `pollen_high_<alder|birch|grass|mugwort|olive|ragweed>`.
   Unknown (not "no") without a fresh forecast (older than 3 h) or data for now.
-- Trigger `rain_soon`: Rain within 15 min turns yes.
-- Messages: `rain_ahead` (morning check at the set time, rain starting at the next hour between 08:00 and 21:59,
+- Trigger `rain_soon`: Rain within How early (15, 30 or 60 min, default 60) turns yes.
+- Messages: `rain_ahead` (morning check at the set time, rain starting within How early between 08:00 and 21:59,
   leaving home or an area at most every 30 min; each spell once) and `pollen_air` (high pollen, poor air quality,
   once a day each from 07:00, about the rest of the day until 22:00).
+- Settings: morning check time (06:00 to 10:00, every half hour), also say when dry, How early (15, 30 or 60 min).
 - Network: only `api.open-meteo.com` and `air-quality-api.open-meteo.com`. The forecast at most hourly (sooner after
   a move over 5 km, never twice within 10 min); the 15-minute rain steps once per quarter. The phone's coarse location
   is rounded to 0.05 degree (about 5 km) and never logged.
@@ -37,7 +38,9 @@ pollen, air quality, parsing, schedule, rain check) against this plugin: `test/w
 8. Messages: kind generic (built-in `weather.<source>`). The plugin API has no alert pattern option, so the pattern
    is what the person set for each message kind (list, normal, important, urgent), as for any plugin.
 9. While on, it always fetches hourly; the built-in fetches only while one of its messages is on or a rule uses it.
-10. Morning check time is a choice of half hours from 05:00 to 12:00 (built-in: any time).
-11. Log: one line with the conditions that changed (built-in: a line per fact after each fetch). No Remote help part.
-12. Its page shows the temperature now, the main conditions and the Open-Meteo credit; the built-in page also had the
+10. Rain soon: the built-in told rain starting at the next hour, once an hour from the hours; this one tells rain
+    within How early (default 60 min) every run, from the 15-minute steps where they cover it.
+11. Morning check time is a choice of half hours from 06:00 to 10:00 (built-in: any time).
+12. Log: one line with the conditions that changed (built-in: a line per fact after each fetch). No Remote help part.
+13. Its page shows the temperature now, the main conditions and the Open-Meteo credit; the built-in page also had the
     location state, last fetch and settings (the settings are on the plugin's page here).
