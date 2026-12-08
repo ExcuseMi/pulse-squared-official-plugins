@@ -1,0 +1,345 @@
+# The prayer times of one tradition, worked out on the phone from its location, on the watch and in When rules.
+id: prayer_times
+name: Prayer times
+version: 0.1.0
+# The plugin interface version it was written for.
+spi: 0.4.27
+beta: true
+description: "The prayer times of your tradition on the watch: a message at each moment you pick, a reminder before if you like, conditions for your rules and today's times on its page. Worked out on the phone from its location, no account and no internet."
+author: ExcuseMi
+permissions:
+  actions: [watch.notify]
+  reads: [PHONE_LOCATION, WATCH_SETTINGS]
+  storage: true
+  timers: true
+  ui: [today]
+provides:
+  sources:
+    - id: at_time
+      name: src_at_name
+      description: src_at_description
+      kind: generic
+      wait: 15
+    - id: before
+      name: src_before_name
+      description: src_before_description
+      kind: generic
+      wait: 0
+  conditions:
+    - id: prayer_now
+      name: c_now
+      description: c_now_description
+      validMinutes: 60
+    - id: next_within_5
+      name: c_next_5
+      description: c_next_description
+      validMinutes: 60
+    - id: next_within_15
+      name: c_next_15
+      description: c_next_description
+      validMinutes: 60
+    - id: next_within_30
+      name: c_next_30
+      description: c_next_description
+      validMinutes: 60
+settings:
+  - key: tradition
+    type: choice
+    label: s_tradition
+    description: s_tradition_d
+    default: o_islam
+    options: [o_islam, o_judaism, o_christianity, o_sikhism, o_bahai, o_hinduism, o_zoroastrianism]
+  - key: reminder
+    type: choice
+    label: s_reminder
+    description: s_reminder_d
+    default: r_off
+    options: [r_off, "5 min", "10 min", "15 min", "30 min"]
+  - key: now_minutes
+    type: choice
+    label: s_now
+    description: s_now_d
+    default: "20 min"
+    options: ["10 min", "15 min", "20 min", "30 min", "45 min", "60 min"]
+  - key: night_too
+    type: boolean
+    label: s_night
+    description: s_night_d
+    default: false
+  - key: method
+    type: choice
+    label: s_method
+    description: s_method_d
+    default: o_auto
+    options: [o_auto, c_mwl, c_isna, c_egypt, c_karachi, c_uq, c_dubai, c_qatar, c_kuwait, c_singapore, c_turkey, c_tehran]
+  - key: asr
+    type: choice
+    label: s_asr
+    default: a_auto
+    options: [a_auto, a_shafii, a_hanafi]
+  - key: high_lat
+    type: choice
+    label: s_high
+    description: s_high_d
+    default: h_auto
+    options: [h_auto, h_middle, h_seventh, h_angle]
+  - key: ramadan
+    type: boolean
+    label: s_ramadan
+    description: s_ramadan_d
+    default: true
+  - key: hijri_adjust
+    type: choice
+    label: s_hijri
+    description: s_hijri_d
+    default: "0"
+    options: ["-2", "-1", "0", "+1", "+2"]
+  - key: candles
+    type: choice
+    label: s_candles
+    default: "18 min"
+    options: ["18 min", "20 min", "22 min", "30 min", "40 min"]
+  - key: amrit
+    type: choice
+    label: s_amrit
+    default: "180 min"
+    options: ["60 min", "90 min", "120 min", "150 min", "180 min"]
+strings:
+  en:
+    plugin.name: "Prayer times"
+    plugin.description: "The prayer times of your tradition on the watch: a message at each moment you pick, a reminder before if you like, conditions for your rules and today's times on its page. Worked out on the phone from its location, no account and no internet."
+    src_at_name: "At the time"
+    src_at_description: "A message at each prayer time you switched on, with the next one"
+    src_before_name: "Reminder before"
+    src_before_description: "A message some minutes before each prayer time (Reminder before)"
+    c_now: "Prayer time now"
+    c_now_description: "From a prayer time you switched on until Prayer time now lasts has passed"
+    c_next_5: "Next prayer within 5 min"
+    c_next_15: "Next prayer within 15 min"
+    c_next_30: "Next prayer within 30 min"
+    c_next_description: "A prayer time you switched on starts within this time"
+    s_tradition: "Tradition"
+    s_tradition_d: "Pick the moments to show on the watch on this page, once chosen"
+    o_islam: "Islam"
+    o_judaism: "Judaism"
+    o_christianity: "Christianity"
+    o_sikhism: "Sikhism"
+    o_bahai: "Bahá'í Faith"
+    o_hinduism: "Hinduism"
+    o_zoroastrianism: "Zoroastrianism"
+    s_reminder: "Reminder before"
+    s_reminder_d: "A second message this long before each moment"
+    r_off: "Off"
+    s_now: "Prayer time now lasts"
+    s_now_d: "How long the condition Prayer time now stays yes after a moment"
+    s_night: "Also during your night"
+    s_night_d: "Off: no message for a moment in your night (the watch's night window and bedtime to wake-up, else 22:00 to 09:30). Fajr often falls in it"
+    s_method: "Islam: calculation method"
+    s_method_d: "Automatic by country picks the method used where you are"
+    o_auto: "Automatic by country"
+    c_mwl: "Muslim World League"
+    c_isna: "ISNA (North America)"
+    c_egypt: "Egyptian General Authority"
+    c_karachi: "Karachi (University of Islamic Sciences)"
+    c_uq: "Umm al-Qura (Mecca)"
+    c_dubai: "Dubai"
+    c_qatar: "Qatar"
+    c_kuwait: "Kuwait"
+    c_singapore: "Singapore"
+    c_turkey: "Diyanet (Turkey)"
+    c_tehran: "Tehran"
+    s_asr: "Islam: Asr"
+    a_auto: "Automatic (Hanafi in Jammu and Kashmir, else Shafi'i)"
+    a_shafii: "Shafi'i, Maliki, Hanbali"
+    a_hanafi: "Hanafi"
+    s_high: "Islam: far north or south"
+    s_high_d: "Fajr and Isha where the sun does not get low enough at night"
+    h_auto: "Automatic (one seventh above 48 degrees)"
+    h_middle: "Middle of the night"
+    h_seventh: "One seventh of the night"
+    h_angle: "By the angle"
+    s_ramadan: "Islam: Ramadan"
+    s_ramadan_d: "In Ramadan also Imsak (10 min before Fajr) and Iftar at Maghrib"
+    s_hijri: "Islam: Hijri date, days"
+    s_hijri_d: "When Ramadan starts a day earlier or later where you are"
+    s_candles: "Judaism: candle lighting before sunset"
+    s_amrit: "Sikhism: Amrit vela before sunrise"
+    m_fajr: "Fajr"
+    m_sunrise: "Sunrise"
+    m_dhuhr: "Dhuhr"
+    m_asr: "Asr"
+    m_maghrib: "Maghrib"
+    m_maghrib_iftar: "Maghrib, Iftar"
+    m_isha: "Isha"
+    m_imsak: "Imsak"
+    m_shacharit: "Latest Shacharit"
+    m_mincha_gedola: "Mincha gedola"
+    m_mincha_ketana: "Mincha ketana"
+    m_maariv: "Maariv"
+    m_candles: "Candle lighting"
+    m_havdalah: "Havdalah"
+    m_angelus_morning: "Morning Angelus"
+    m_angelus_noon: "Noon Angelus"
+    m_angelus_evening: "Evening Angelus"
+    m_lauds: "Lauds"
+    m_terce: "Terce"
+    m_sext: "Sext"
+    m_nona: "None"
+    m_vespers: "Vespers"
+    m_compline: "Compline"
+    m_amrit_vela: "Amrit vela"
+    m_rehras: "Rehras"
+    m_kirtan_sohila: "Kirtan Sohila"
+    m_bahai_morning: "Morning prayer"
+    m_bahai_noon: "Noon prayer"
+    m_bahai_evening: "Evening prayer"
+    m_fast_begins: "Fast begins"
+    m_fast_ends: "Fast ends"
+    m_pratah: "Pratah Sandhya"
+    m_madhyahna: "Madhyahna Sandhya"
+    m_sayam: "Sayam Sandhya"
+    m_havan: "Havan Gah"
+    m_rapithwin: "Rapithwin Gah"
+    m_rapithwin_winter: "Second Havan"
+    m_uzerin: "Uzerin Gah"
+    m_aiwisruthrem: "Aiwisruthrem Gah"
+    m_ushahin: "Ushahin Gah"
+    next_line: "Next: {name} {time}"
+    now_line: "Now"
+    in_min: "In {n} min"
+    in_h_min: "In {h} h {m} min"
+    reason_at: "prayer time: {name}"
+    reason_before: "{n} min before {name}"
+    unit_min: "min"
+    ui_no_location: "No location yet: allow this plugin the phone's location, or wait for one"
+    ui_next: "Next: {name}"
+    ui_today: "Today, {date}"
+    ui_off: "Not on the watch"
+    ui_method: "{method}, Asr {asr}."
+    ui_auto: "Picked by where you are."
+    ui_buffer: "2 min added for safety, as in Indonesia, Malaysia and Brunei."
+    ui_ramadan: "Ramadan: Imsak 10 min before Fajr, Iftar at Maghrib."
+    ui_fast: "The Fast: from sunrise to sunset until Naw-Ruz."
+    ui_on_watch: "On the watch"
+    ui_time_of: "{name} at"
+    ui_adjust: "Minutes later (or earlier, below 0) per prayer"
+    ui_night: "No message in your night: see Also during your night below."
+  nl:
+    plugin.name: "Gebedstijden"
+    plugin.description: "De gebedstijden van je traditie op het horloge: een bericht bij elk moment dat je kiest, een herinnering vooraf als je wilt, voorwaarden voor je regels en de tijden van vandaag op de pagina. Berekend op de telefoon uit de locatie, zonder account en zonder internet."
+    src_at_name: "Op het moment"
+    src_at_description: "Een bericht bij elke gebedstijd die je aanzette, met de volgende erbij"
+    src_before_name: "Herinnering vooraf"
+    src_before_description: "Een bericht enkele minuten voor elke gebedstijd (Herinnering vooraf)"
+    c_now: "Nu gebedstijd"
+    c_now_description: "Vanaf een gebedstijd die je aanzette tot Nu gebedstijd duurt voorbij is"
+    c_next_5: "Volgend gebed binnen 5 min"
+    c_next_15: "Volgend gebed binnen 15 min"
+    c_next_30: "Volgend gebed binnen 30 min"
+    c_next_description: "Een gebedstijd die je aanzette begint binnen deze tijd"
+    s_tradition: "Traditie"
+    s_tradition_d: "Kies daarna op deze pagina welke momenten op het horloge komen"
+    o_islam: "Islam"
+    o_judaism: "Jodendom"
+    o_christianity: "Christendom"
+    o_sikhism: "Sikhisme"
+    o_bahai: "Bahá'í-geloof"
+    o_hinduism: "Hindoeïsme"
+    o_zoroastrianism: "Zoroastrisme"
+    s_reminder: "Herinnering vooraf"
+    s_reminder_d: "Een tweede bericht zo lang voor elk moment"
+    r_off: "Uit"
+    s_now: "Nu gebedstijd duurt"
+    s_now_d: "Hoe lang de voorwaarde Nu gebedstijd ja blijft na een moment"
+    s_night: "Ook tijdens je nacht"
+    s_night_d: "Uit: geen bericht voor een moment in je nacht (de nachttijd van het horloge en bedtijd tot opstaan, anders 22:00 tot 09:30). Fajr valt daar vaak in"
+    s_method: "Islam: berekeningsmethode"
+    s_method_d: "Automatisch per land kiest de methode van waar je bent"
+    o_auto: "Automatisch per land"
+    c_mwl: "Muslim World League"
+    c_isna: "ISNA (Noord-Amerika)"
+    c_egypt: "Egyptian General Authority"
+    c_karachi: "Karachi (University of Islamic Sciences)"
+    c_uq: "Umm al-Qura (Mekka)"
+    c_dubai: "Dubai"
+    c_qatar: "Qatar"
+    c_kuwait: "Koeweit"
+    c_singapore: "Singapore"
+    c_turkey: "Diyanet (Turkije)"
+    c_tehran: "Teheran"
+    s_asr: "Islam: Asr"
+    a_auto: "Automatisch (Hanafi in Jammu en Kasjmir, anders Shafi'i)"
+    a_shafii: "Shafi'i, Maliki, Hanbali"
+    a_hanafi: "Hanafi"
+    s_high: "Islam: ver in het noorden of zuiden"
+    s_high_d: "Fajr en Isha waar de zon 's nachts niet laag genoeg komt"
+    h_auto: "Automatisch (een zevende boven 48 graden)"
+    h_middle: "Midden van de nacht"
+    h_seventh: "Een zevende van de nacht"
+    h_angle: "Volgens de hoek"
+    s_ramadan: "Islam: ramadan"
+    s_ramadan_d: "In de ramadan ook Imsak (10 min voor Fajr) en Iftar bij Maghrib"
+    s_hijri: "Islam: Hijri-datum, dagen"
+    s_hijri_d: "Als de ramadan waar je bent een dag eerder of later begint"
+    s_candles: "Jodendom: kaarsen aansteken voor zonsondergang"
+    s_amrit: "Sikhisme: Amrit vela voor zonsopkomst"
+    m_fajr: "Fajr"
+    m_sunrise: "Zonsopkomst"
+    m_dhuhr: "Dhuhr"
+    m_asr: "Asr"
+    m_maghrib: "Maghrib"
+    m_maghrib_iftar: "Maghrib, Iftar"
+    m_isha: "Isha"
+    m_imsak: "Imsak"
+    m_shacharit: "Uiterlijk Sjacharit"
+    m_mincha_gedola: "Mincha gedola"
+    m_mincha_ketana: "Mincha ketana"
+    m_maariv: "Maariv"
+    m_candles: "Kaarsen aansteken"
+    m_havdalah: "Havdala"
+    m_angelus_morning: "Angelus ochtend"
+    m_angelus_noon: "Angelus middag"
+    m_angelus_evening: "Angelus avond"
+    m_lauds: "Lauden"
+    m_terce: "Terts"
+    m_sext: "Sext"
+    m_nona: "Noon"
+    m_vespers: "Vespers"
+    m_compline: "Completen"
+    m_amrit_vela: "Amrit vela"
+    m_rehras: "Rehras"
+    m_kirtan_sohila: "Kirtan Sohila"
+    m_bahai_morning: "Ochtendgebed"
+    m_bahai_noon: "Middaggebed"
+    m_bahai_evening: "Avondgebed"
+    m_fast_begins: "Vasten begint"
+    m_fast_ends: "Vasten eindigt"
+    m_pratah: "Pratah Sandhya"
+    m_madhyahna: "Madhyahna Sandhya"
+    m_sayam: "Sayam Sandhya"
+    m_havan: "Havan Gah"
+    m_rapithwin: "Rapithwin Gah"
+    m_rapithwin_winter: "Tweede Havan"
+    m_uzerin: "Uzerin Gah"
+    m_aiwisruthrem: "Aiwisruthrem Gah"
+    m_ushahin: "Ushahin Gah"
+    next_line: "Volgende: {name} {time}"
+    now_line: "Nu"
+    in_min: "Over {n} min"
+    in_h_min: "Over {h} u {m} min"
+    reason_at: "gebedstijd: {name}"
+    reason_before: "{n} min voor {name}"
+    unit_min: "min"
+    ui_no_location: "Nog geen locatie: geef deze plug-in de locatie van de telefoon, of wacht op een locatie"
+    ui_next: "Volgende: {name}"
+    ui_today: "Vandaag, {date}"
+    ui_off: "Niet op het horloge"
+    ui_method: "{method}, Asr {asr}."
+    ui_auto: "Gekozen naar waar je bent."
+    ui_buffer: "2 min extra voor de zekerheid, zoals in Indonesië, Maleisië en Brunei."
+    ui_ramadan: "Ramadan: Imsak 10 min voor Fajr, Iftar bij Maghrib."
+    ui_fast: "Het vasten: van zonsopkomst tot zonsondergang tot Naw-Ruz."
+    ui_on_watch: "Op het horloge"
+    ui_time_of: "{name} om"
+    ui_adjust: "Minuten later (of eerder, onder 0) per gebed"
+    ui_night: "Geen bericht in je nacht: zie Ook tijdens je nacht hieronder."
