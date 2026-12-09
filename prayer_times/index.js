@@ -2,11 +2,15 @@
 // the watch at each moment (and a reminder before, when set), conditions for When rules and a page with today's times.
 // Sun: the low precision solar coordinates of the Astronomical Almanac (as in NOAA's and Jean Meeus's formulas), each
 // event worked out again at its own time; about a minute off at most. Times are epoch ms, worked out per date in UTC
-// hours from that date's 00:00 UTC, so a clock change (DST) never moves them; only the local date picks the day.
-// Timers: every 15 min the plan of the coming moments; a moment within 15 min gets an after() to its minute (while
-// the app runs). A moment found up to 20 min late is still sent; later ones are skipped with a log line.
+// hours from a UTC date's 00:00, so a clock change (DST) never moves them. The UTC date is the one whose solar noon falls
+// on the local date (near the date line, UTC+13 and +14, that is the day before), so every moment lands on its own day.
+// Timers: every 15 min the plan of the coming moments, also when the watch connects or sends new values (so a changed
+// setting shows soon); a moment within 15 min gets an after() to its minute (while the app runs). A moment found up to
+// 20 min late is still sent; later ones are skipped with a log line. With no watch connected a moment waits (up to 20 min).
+// Logs name kinds and counts only, never a moment or the tradition (religion is personal).
 // Storage: "place" the last location (rounded to 0.05 degree, never logged), "on" per moment on/off, "times" own
-// times of fixed moments, "adj" Islam minutes per prayer, "sent" what was sent (key -> ms), "held" the conditions set.
+// times of fixed moments, "adj" Islam minutes per prayer, "sent" what was sent (key -> ms), "held" the conditions set,
+// "tr" the tradition of the last run.
 
 const MIN = 60000, HOUR = 3600000, DAY = 86400000, RAD = Math.PI / 180;
 const LATE = 20 * MIN, AHEAD = 15 * MIN, SETS = 4, SET_MS = 50, SOON = [5, 15, 30];
@@ -37,7 +41,7 @@ const METHODS = {
 // Rough borders: near one the method may be a neighbour's (the person can pick one). xx: none of the table (MWL).
 const BOXES = [
   ["sg", 1.15, 1.45, 103.6, 104.1], ["xx", -9.6, -8.1, 124, 127.4], ["xx", 25.8, 26.35, 50.35, 50.85],
-  ["qa", 24.45, 26.2, 50.7, 51.7], ["kw", 28.5, 30.1, 46.5, 48.5], ["ae", 22.6, 26.1, 51.5, 56.4],
+  ["qa", 24.45, 26.2, 50.7, 51.7], ["ir", 27, 37.3, 51, 61], ["ir", 29, 37.3, 48.6, 51], ["ir", 33, 37.3, 46.2, 48.6], ["ir", 37.3, 38.8, 44.8, 48.4], ["kw", 28.5, 30.1, 46.5, 48.5], ["ae", 22.6, 26.1, 51.5, 56.4],
   ["sa", 17.5, 29.1, 36.5, 55], ["sa", 29.1, 32.2, 37, 44], ["sa", 16.3, 17.5, 41.5, 44.5],
   ["eg", 22, 27, 24.7, 36], ["eg", 27, 31.7, 24.7, 34.2], ["eg", 27.7, 29.6, 34.2, 34.9],
   ["jk", 32.3, 37.1, 73.7, 80.3],
@@ -51,9 +55,9 @@ const BOXES = [
   ["eu", 36, 71.5, -10.5, -2], ["eu", 63, 67, -25, -13], ["eu", 37.4, 71.5, -2, 12], ["eu", 34.8, 71.5, 12, 28],
   ["eu", 36, 71.5, 28, 36.5], ["eu", 36.6, 71.5, 36.5, 38], ["eu", 36.8, 71.5, 38, 41.5], ["eu", 37.1, 71.5, 41.5, 45],
   ["eu", 38.8, 43.6, 45, 50.4], ["eu", 45, 72, 45, 60], ["eu", 45.6, 55.5, 50, 87.4], ["eu", 42, 45.6, 46.5, 56],
-  ["eu", 43, 45.6, 68, 80], ["eu", 50, 78, 60, 180], ["eu", 42, 50, 130, 145],
+  ["eu", 43, 45.6, 68, 80], ["eu", 50, 78, 60, 180], ["xx", 41.3, 45.6, 139.3, 146], ["eu", 42, 50, 130, 145],
 ];
-const REGION = { sg: "singapore", id: "singapore", qa: "qatar", kw: "kuwait", ae: "dubai", sa: "uq", eg: "egypt", jk: "karachi", pk: "karachi", us: "isna", eu: "turkey", xx: "mwl" };
+const REGION = { sg: "singapore", id: "singapore", qa: "qatar", kw: "kuwait", ae: "dubai", ir: "tehran", sa: "uq", eg: "egypt", jk: "karachi", pk: "karachi", us: "isna", eu: "turkey", xx: "mwl" };
 
 // ---------------- Dates ----------------
 
@@ -111,6 +115,13 @@ function solar(date, lat, lon) {
   return { noon, alt, ms, rise: () => alt(-0.833, -1), set: () => alt(-0.833, 1) };
 }
 
+// The UTC date whose solar noon falls on the local date: the date itself, but near the date line (UTC+13, +14 at
+// western longitudes, or a clock far behind) the day before or after.
+function sunDate(date, lon) {
+  const noon = utc0(date) + (12 - lon / 15) * HOUR, d = dateOf(noon);
+  return d === date ? date : addDays(date, d > date ? -1 : 1);
+}
+
 // The March equinox (Meeus, Astronomical Algorithms ch. 27, with the 24 periodic terms), epoch ms UT.
 const EQ = [485, 324.96, 1934.136, 203, 337.23, 32964.467, 199, 342.08, 20.186, 182, 27.85, 445267.112, 156, 73.14, 45036.886,
   136, 171.52, 22518.443, 77, 222.54, 65928.934, 74, 296.72, 3034.906, 70, 243.58, 9037.513, 58, 119.81, 33718.147, 52, 297.17,
@@ -154,7 +165,7 @@ function islamRule(p, o) {
 
 // Islam: {fajr, sunrise, dhuhr, asr, maghrib, isha, imsak?} in epoch ms of a date. o: {method, asr, rule, adj, ramadan}.
 function islam(date, p, o) {
-  const R = islamRule(p, o), M = METHODS[R.method], s = solar(date, p.lat, p.lon);
+  const sd = sunDate(date, p.lon), R = islamRule(p, o), M = METHODS[R.method], s = solar(sd, p.lat, p.lon);
   const rise = s.rise(), set = s.set(), noon = s.noon();
   const asr = s.alt((d) => Math.atan(1 / ((R.hanafi ? 2 : 1) + Math.tan(Math.abs(p.lat - d) * RAD))) / RAD, 1);
   const maghrib = M.m ? s.alt(-M.m, 1) : set;
@@ -162,7 +173,7 @@ function islam(date, p, o) {
   const ramadan = o.ramadan !== false && hijri(date, o.hijri || 0).m === 9;
   if (M.im && ramadan && R.method === "uq") isha += 0.5;
   // High latitudes: Fajr no earlier and Isha no later than a part of the night (sunset to the next sunrise).
-  const next = solar(addDays(date, 1), p.lat, p.lon).rise() + 24;
+  const next = solar(addDays(sd, 1), p.lat, p.lon).rise() + 24;
   const night = next - set;
   if (night > 0) {
     const part = (a) => (R.rule === "seventh" ? 1 / 7 : R.rule === "angle" ? a / 60 : 0.5) * night;
@@ -183,7 +194,7 @@ function islam(date, p, o) {
 // Every moment of a tradition on a date: {id: ms}; NaN when the sun does not rise or set there that day.
 function momentsOf(tr, date, p, o) {
   if (tr === "islam") return islam(date, p, o);
-  const s = solar(date, p.lat, p.lon), rise = s.ms(s.rise()), set = s.ms(s.set()), noon = s.ms(s.noon());
+  const s = solar(sunDate(date, p.lon), p.lat, p.lon), rise = s.ms(s.rise()), set = s.ms(s.set()), noon = s.ms(s.noon());
   const own = (id, def) => localAt(date, (o.times || {})[id] || def);
   const out = {};
   if (tr === "judaism") {
@@ -287,7 +298,7 @@ function config() {
   return {
     tr: MOMENTS[tr] ? tr : "islam", method: opt(s.method, "auto"), asr: opt(s.asr, "auto"), rule: opt(s.high_lat, "auto"),
     hijri: num(s.hijri_adjust, 0), ramadan: s.ramadan !== false, candles: num(s.candles, 18), amrit: num(s.amrit, 180),
-    rem: num(s.reminder, 0), win: num(s.now_minutes, 20), nightToo: s.night_too !== false,
+    rem: num(s.reminder, 0), win: num(s.now_minutes, 20), nightToo: s.night_too === true,
     on: storage.get("on") || {}, times: storage.get("times") || {}, adj: storage.get("adj") || {},
   };
 }
@@ -296,20 +307,22 @@ function ctxWatch() {
   try { const ws = context().watches || []; return ws.find((w) => w.connected) || ws[0] || null; } catch (e) { return null; }
 }
 
-// The phone's location rounded to 0.05 degree (about 5 km), kept for when there is none.
+// The phone's location as the app gives it (2 decimals) for the times; kept rounded to 0.05 degree (about 5 km) for
+// when there is none, then with kept: true (the page says so).
 function place() {
   let c = null;
   try { c = context(); } catch (e) { /* none */ }
   for (const w of (c && c.watches) || []) {
     const l = w.values && w.values["phone.location"];
     if (l && typeof l.latitude === "number" && typeof l.longitude === "number") {
-      const p = { lat: Math.round(l.latitude * 20) / 20, lon: Math.round(l.longitude * 20) / 20 };
+      const r = { lat: Math.round(l.latitude * 20) / 20, lon: Math.round(l.longitude * 20) / 20 };
       const kept = storage.get("place");
-      if (!kept || kept.lat !== p.lat || kept.lon !== p.lon) storage.set("place", p);
-      return p;
+      if (!kept || kept.lat !== r.lat || kept.lon !== r.lon) storage.set("place", r);
+      return { lat: Math.round(l.latitude * 100) / 100, lon: Math.round(l.longitude * 100) / 100 };
     }
   }
-  return storage.get("place") || null;
+  const kept = storage.get("place");
+  return kept ? { lat: kept.lat, lon: kept.lon, kept: true } : null;
 }
 
 function group(list) {
@@ -321,10 +334,18 @@ function group(list) {
   return out;
 }
 const names = (items, o) => items.map((m) => nameOf(m.id, m.date, o.tr, o)).join(", ");
+// The next moment switched on after t, with the others at its minute.
+function nextGroup(list, t) {
+  const n = list.find((m) => m.on && m.t > t);
+  return n ? list.filter((m) => m.on && m.t === n.t) : [];
+}
+const count = (n) => n + (n === 1 ? " moment" : " moments");
 
 // Sends what is due: moments from now - LATE to now, reminders likewise; each once (by key), at most 4 a run.
-function deliver(list, now, o, spans) {
-  const first = storage.get("sent") === undefined; // the first run: what is past already counts as given
+function deliver(list, now, o, spans, connected) {
+  // The first run and a changed tradition: what is past already counts as given.
+  const first = storage.get("sent") === undefined || storage.get("tr") !== o.tr;
+  if (storage.get("tr") !== o.tr) storage.set("tr", o.tr);
   const sent = storage.get("sent") || {};
   for (const k of Object.keys(sent)) if (sent[k] < now - 2 * DAY) delete sent[k];
   let actions = 0;
@@ -336,19 +357,23 @@ function deliver(list, now, o, spans) {
     for (const g of group(items.filter((m) => due(when(m), kind + ":" + m.key)))) {
       const at = when(g.items[0]), what = names(g.items, o), keys = g.items.map((m) => kind + ":" + m.key);
       const mark = () => keys.forEach((k) => { sent[k] = now; });
+      const n = count(g.items.length);
       if (first || at < now - 3 * HOUR) { mark(); continue; }
-      if (at < now - LATE) { log(kind + " " + g.items.map((m) => m.id).join("+") + " " + dateOf(g.t) + ": missed, " + Math.round((now - at) / MIN) + " min late, not sent"); mark(); continue; }
-      if (!o.nightToo && inNight(g.t, spans)) { log(kind + " " + g.items.map((m) => m.id).join("+") + ": in your night, not sent"); mark(); continue; }
+      if (at < now - LATE) { log(kind + ": " + n + " missed, " + Math.round((now - at) / MIN) + " min late, not sent"); mark(); continue; }
+      // The night of when the message goes out (now), not of the moment itself.
+      if (!o.nightToo && inNight(now, spans)) { log(kind + ": " + n + " in your night, not sent"); mark(); continue; }
+      if (!connected) { log(kind + ": " + n + " due, no watch connected, kept for up to 20 min"); continue; }
       if (actions >= 4) break;
       const title = what + " " + format.time(g.t);
       if (kind === "at") {
-        const next = list.find((m) => m.on && m.t > g.t);
-        watch.notify(title, next ? t("next_line", { name: names([next], o), time: format.time(next.t) }) : t("now_line"),
+        const next = nextGroup(list, g.t);
+        watch.notify(title, next.length ? t("next_line", { name: names(next, o), time: format.time(next[0].t) }) : t("now_line"),
           { reason: t("reason_at", { name: what }), source: "at_time", key: keys.join(","), deadline: g.t + Math.max(o.win, 15) * MIN });
       } else {
-        watch.notify(title, t("in_min", { n: o.rem }), { reason: t("reason_before", { name: what, n: o.rem }), source: "before", key: keys.join(","), deadline: g.t });
+        const left = Math.max(1, Math.round((g.t - now) / MIN));
+        watch.notify(title, t("in_min", { n: left }), { reason: t("reason_before", { name: what, n: left }), source: "before", key: keys.join(","), deadline: g.t });
       }
-      log(kind + " " + g.items.map((m) => m.id).join("+") + " sent" + (now - at > MIN ? ", " + Math.round((now - at) / MIN) + " min late" : ""));
+      log(kind + ": " + n + " sent" + (now - at > MIN ? ", " + Math.round((now - at) / MIN) + " min late" : ""));
       mark();
       actions++;
     }
@@ -370,8 +395,10 @@ function publish(f, now) {
     const need = h === undefined || h[0] !== v || (v !== null && h[1] !== until && (until < h[1] || h[1] - now < 20 * MIN));
     if (!need) continue;
     if (done >= SETS || (done > 0 && Date.now() - start >= SET_MS)) { leftover = true; break; }
-    if (x) conditions.set(id, v, { validMinutes: Math.min(10080, Math.max(1, Math.ceil((until - now) / MIN))) });
-    else conditions.set(id, null);
+    try {
+      if (x) conditions.set(id, v, { validMinutes: Math.min(10080, Math.max(1, Math.ceil((until - now) / MIN))) });
+      else conditions.set(id, null);
+    } catch (e) { log("condition " + id + " not set: " + e.message); done++; continue; }
     held[id] = [v, until];
     done++;
   }
@@ -399,12 +426,19 @@ function inText(ms) {
   return m < 60 ? t("in_min", { n: format.number(m) }) : t("in_h_min", { h: format.number(Math.floor(m / 60)), m: format.number(m % 60) });
 }
 
+function sourceOff(id) {
+  try { const s = sources.setup(id); return !!s && s.on === false; } catch (e) { return false; }
+}
+
 function blocks(p, list, now, o) {
   const out = [];
   if (!p) out.push({ type: "note", text: t("ui_no_location"), tone: "warn" });
+  if (p && p.kept) out.push({ type: "note", text: t("ui_kept_place") });
+  if (sourceOff("at_time")) out.push({ type: "note", text: t("ui_at_off"), tone: "warn" });
+  if (o.rem > 0 && sourceOff("before")) out.push({ type: "note", text: t("ui_before_off"), tone: "warn" });
   const today = dateOf(now);
-  const next = list.find((m) => m.on && m.t > now);
-  if (next) out.push({ type: "value", label: t("ui_next", { name: names([next], o) }), value: format.time(next.t), sub: inText(next.t - now) });
+  const next = nextGroup(list, now);
+  if (next.length) out.push({ type: "value", label: t("ui_next", { name: names(next, o) }), value: format.time(next[0].t), sub: inText(next[0].t - now) });
   const day = list.filter((m) => m.date === today);
   if (day.length) out.push({ type: "list", label: t("ui_today", { date: format.date(now) }), items: day.map((m) => ({
     title: nameOf(m.id, m.date, o.tr, o), trailing: format.time(m.t), ...(m.on ? {} : { sub: t("ui_off") }) })) });
@@ -415,6 +449,11 @@ function blocks(p, list, now, o) {
     if (o.ramadan && hijri(today, o.hijri).m === 9) out.push({ type: "note", text: t("ui_ramadan") });
   }
   if (p && o.tr === "bahai" && inFast(today)) out.push({ type: "note", text: t("ui_fast") });
+  if (p) {
+    // Far north or south: a moment the sun does not reach today is left out; say so.
+    const m = momentsOf(o.tr, today, p, o), gone = MOMENTS[o.tr].filter(([id]) => id in m && !isFinite(m[id]));
+    if (gone.length) out.push({ type: "note", text: t("ui_no_sun", { names: gone.map(([id]) => t("m_" + id)).join(", ") }) });
+  }
   out.push({ type: "text", text: t("ui_on_watch") });
   for (const [id, , def] of MOMENTS[o.tr]) {
     out.push({ type: "toggle", id: "on." + id, label: t("m_" + id), value: isOn(id, o) });
@@ -432,20 +471,36 @@ function run(why) {
   const now = Date.now(), o = config(), p = place();
   const list = p ? plan(p, o, addDays(dateOf(now), -1), 3) : [];
   const f = p ? facts(list, now, o) : { prayer_now: null, next_within_5: null, next_within_15: null, next_within_30: null };
-  if (p) deliver(list, now, o, nightSpans((ctxWatch() || {}).settings));
+  const w = ctxWatch() || {};
+  if (p) deliver(list, now, o, nightSpans(w.settings), w.connected === true);
+  ui.show(blocks(p, list, now, o), { today: true });
   publish(f, now);
   if (p) schedule(list, f, now, o);
-  ui.show(blocks(p, list, now, o), { today: true });
-  if (why !== "on time" && why !== "timer") log("Prayer times (" + why + "): " + o.tr + (p ? ", " + list.filter((m) => m.on && m.t > now).length + " ahead" : ", no location yet"));
+  if (why !== "on time" && why !== "timer" && why !== "values") log("Prayer times (" + why + "): " + (p ? list.filter((m) => m.on && m.t > now).length + " ahead" : "no location yet"));
 }
 
 every(15, () => run("timer"));
 on("TIMEZONE_CHANGED", () => run("time zone"));
 on("LOCALE_CHANGED", () => run("language"));
+// Soon after the plugin starts and after a changed setting (read at the next event): the watch connecting or sending
+// values. A moment that waited for the watch goes out when it connects.
+on("WATCH_CONNECTION_CHANGED", (e) => { if (e && e.fields && e.fields.connected === false) return; run("watch connected"); });
+on("WATCH_VALUES_CHANGED", () => run("values"));
 on("ui:toggle", (e) => {
   const id = String(e.id).slice(3), on = storage.get("on") || {};
   on[id] = e.value === true;
   storage.set("on", on);
+  // Switched on: what of it is past already counts as given (no message for a moment some minutes ago).
+  const sent = storage.get("sent"), p = on[id] && sent ? place() : null;
+  if (p) {
+    const now = Date.now(), o = config(), rem = o.rem * MIN;
+    for (const m of plan(p, o, addDays(dateOf(now), -1), 3)) {
+      if (m.id !== id) continue;
+      if (m.t <= now) sent["at:" + m.key] = now;
+      if (rem > 0 && m.t - rem <= now) sent["before:" + m.key] = now;
+    }
+    storage.set("sent", sent);
+  }
   run("switch");
 });
 on("ui:input", (e) => {

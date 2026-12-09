@@ -1,7 +1,7 @@
 # The prayer times of one tradition, worked out on the phone from its location, on the watch and in When rules.
 id: prayer_times
 name: Prayer times
-version: 0.1.1
+version: 0.1.2
 # The plugin interface version it was written for.
 spi: 0.4.27
 beta: true
@@ -9,6 +9,7 @@ description: "The prayer times of your tradition on the watch: a message at each
 author: ExcuseMi
 permissions:
   actions: [watch.notify]
+  events: [WATCH_CONNECTION_CHANGED, WATCH_VALUES_CHANGED]
   reads: [PHONE_LOCATION, WATCH_SETTINGS]
   storage: true
   timers: true
@@ -65,7 +66,7 @@ settings:
     type: boolean
     label: s_night
     description: s_night_d
-    default: true
+    default: false
   - key: method
     type: choice
     label: s_method
@@ -111,15 +112,15 @@ strings:
     src_at_name: "At the time"
     src_at_description: "A message at each prayer time you switched on, with the next one"
     src_before_name: "Reminder before"
-    src_before_description: "A message some minutes before each prayer time (Reminder before)"
+    src_before_description: "A message some minutes before each prayer time you switched on; how long before is set under Reminder before"
     c_now: "Prayer time now"
-    c_now_description: "From a prayer time you switched on until Prayer time now lasts has passed"
+    c_now_description: "Yes from a prayer time you switched on, for as long as set under Prayer time now lasts"
     c_next_5: "Next prayer within 5 min"
     c_next_15: "Next prayer within 15 min"
     c_next_30: "Next prayer within 30 min"
     c_next_description: "A prayer time you switched on starts within this time"
     s_tradition: "Tradition"
-    s_tradition_d: "Pick the moments to show on the watch on this page, once chosen"
+    s_tradition_d: "Then pick on this page which moments go to the watch. A change shows within 15 min"
     o_islam: "Islam"
     o_judaism: "Judaism"
     o_christianity: "Christianity"
@@ -133,7 +134,7 @@ strings:
     s_now: "Prayer time now lasts"
     s_now_d: "How long the condition Prayer time now stays yes after a moment"
     s_night: "Also during your night"
-    s_night_d: "On: a moment in your night also gives a message, like Fajr. Off: none in the watch's night window and bedtime to wake-up, else 22:00 to 09:30"
+    s_night_d: "Off: no message in the watch's night window or from bedtime to wake-up, else 22:00 to 09:30. On: also then, like Fajr. The When rule of At the time (not while asleep or driving, unless you change it) still holds"
     s_method: "Islam: calculation method"
     s_method_d: "Automatic by country picks the method used where you are"
     o_auto: "Automatic by country"
@@ -184,7 +185,7 @@ strings:
     m_lauds: "Lauds"
     m_terce: "Terce"
     m_sext: "Sext"
-    m_nona: "None"
+    m_nona: "Nones"
     m_vespers: "Vespers"
     m_compline: "Compline"
     m_amrit_vela: "Amrit vela"
@@ -224,21 +225,25 @@ strings:
     ui_time_of: "{name} at"
     ui_adjust: "Minutes later (or earlier, below 0) per prayer"
     ui_night: "No message in your night: see Also during your night below."
+    ui_kept_place: "No location from the phone now: times for the last known place."
+    ui_at_off: "At the time is switched off in the app, so these moments give no message on the watch."
+    ui_before_off: "Reminder before is switched off in the app, so no reminder reaches the watch."
+    ui_no_sun: "Not today, the sun does not get low enough here: {names}."
   nl:
     plugin.name: "Gebedstijden"
     plugin.description: "De gebedstijden van je traditie op het horloge: een bericht bij elk moment dat je kiest, een herinnering vooraf als je wilt, voorwaarden voor je regels en de tijden van vandaag op de pagina. Berekend op de telefoon uit de locatie, zonder account en zonder internet."
     src_at_name: "Op het moment"
     src_at_description: "Een bericht bij elke gebedstijd die je aanzette, met de volgende erbij"
     src_before_name: "Herinnering vooraf"
-    src_before_description: "Een bericht enkele minuten voor elke gebedstijd (Herinnering vooraf)"
+    src_before_description: "Een bericht enkele minuten voor elke gebedstijd die je aanzette; hoe lang vooraf stel je in bij Herinnering vooraf"
     c_now: "Nu gebedstijd"
-    c_now_description: "Vanaf een gebedstijd die je aanzette tot Nu gebedstijd duurt voorbij is"
+    c_now_description: "Ja vanaf een gebedstijd die je aanzette, zo lang als ingesteld bij Nu gebedstijd duurt"
     c_next_5: "Volgend gebed binnen 5 min"
     c_next_15: "Volgend gebed binnen 15 min"
     c_next_30: "Volgend gebed binnen 30 min"
     c_next_description: "Een gebedstijd die je aanzette begint binnen deze tijd"
     s_tradition: "Traditie"
-    s_tradition_d: "Kies daarna op deze pagina welke momenten op het horloge komen"
+    s_tradition_d: "Kies daarna op deze pagina welke momenten op het horloge komen. Een wijziging is binnen 15 min zichtbaar"
     o_islam: "Islam"
     o_judaism: "Jodendom"
     o_christianity: "Christendom"
@@ -252,7 +257,7 @@ strings:
     s_now: "Nu gebedstijd duurt"
     s_now_d: "Hoe lang de voorwaarde Nu gebedstijd ja blijft na een moment"
     s_night: "Ook tijdens je nacht"
-    s_night_d: "Aan: ook een bericht voor een moment in je nacht, zoals Fajr. Uit: geen in de nachttijd van het horloge en bedtijd tot opstaan, anders 22:00 tot 09:30"
+    s_night_d: "Uit: geen bericht in de nachttijd van het horloge of van bedtijd tot opstaan, anders 22:00 tot 09:30. Aan: ook dan, zoals Fajr. De Wanneer-regel van Op het moment (niet tijdens slaap of rijden, tenzij je die wijzigt) blijft gelden"
     s_method: "Islam: berekeningsmethode"
     s_method_d: "Automatisch per land kiest de methode van waar je bent"
     o_auto: "Automatisch per land"
@@ -343,3 +348,7 @@ strings:
     ui_time_of: "{name} om"
     ui_adjust: "Minuten later (of eerder, onder 0) per gebed"
     ui_night: "Geen bericht in je nacht: zie Ook tijdens je nacht hieronder."
+    ui_kept_place: "Nu geen locatie van de telefoon: tijden voor de laatst bekende plaats."
+    ui_at_off: "Op het moment staat uit in de app, dus deze momenten geven geen bericht op het horloge."
+    ui_before_off: "Herinnering vooraf staat uit in de app, dus er komt geen herinnering op het horloge."
+    ui_no_sun: "Vandaag niet, de zon komt hier niet laag genoeg: {names}."

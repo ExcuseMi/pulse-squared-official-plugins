@@ -32,13 +32,25 @@ const NL = strings("nl");
 const MIN = 60000;
 const MECCA = { latitude: 21.42, longitude: 39.83 };
 
-const DEFAULTS = { tradition: "o_islam", reminder: "r_off", now_minutes: "20 min", night_too: false, method: "o_auto", asr: "a_auto",
-  high_lat: "h_auto", ramadan: true, hijri_adjust: "0", candles: "18 min", amrit: "180 min" };
+// The shipped defaults: each setting's default: in manifest.yaml, as the app gives them.
+function manifestDefaults() {
+  const out = {};
+  let key = null;
+  for (const line of MANIFEST.slice(MANIFEST.indexOf("\nsettings:"), MANIFEST.indexOf("\nstrings:")).split("\n")) {
+    let m = /^  - key: (\w+)$/.exec(line);
+    if (m) { key = m[1]; continue; }
+    m = /^    default: (.+)$/.exec(line);
+    if (m && key) out[key] = m[1] === "true" ? true : m[1] === "false" ? false : m[1].replace(/^"(.*)"$/, "$1");
+  }
+  return out;
+}
+const DEFAULTS = manifestDefaults();
 
 function plugin(opts = {}) {
   const lang = opts.dutch ? NL : EN;
   const h = { now: opts.now ?? Date.parse("2026-04-15T12:00:00Z"), store: opts.store ?? {}, timers: [], handlers: {}, sent: [], logs: [],
-    conditions: {}, condSets: [], delays: [], shown: [], location: opts.location === undefined ? MECCA : opts.location, settings: { ...DEFAULTS, ...(opts.settings || {}) } };
+    conditions: {}, condSets: [], delays: [], shown: [], location: opts.location === undefined ? MECCA : opts.location, settings: { ...DEFAULTS, ...(opts.settings || {}) },
+    connected: opts.connected ?? true, sourceOn: { at_time: true, before: true, ...(opts.sourceOn || {}) } };
   class FakeDate extends Date {
     constructor(...a) { if (a.length) super(...a); else super(h.now); }
     static now() { return h.now; }
@@ -52,12 +64,15 @@ function plugin(opts = {}) {
       remove: (k) => { delete h.store[k]; }, keys: () => Object.keys(h.store),
     },
     t: (k, args) => String(lang[k] ?? k).replace(/\{(\w+)\}/g, (_, a) => String(args?.[a])),
-    format: { time: (ms) => new Date(ms).toISOString().slice(11, 16), date: (ms) => new Date(ms).toISOString().slice(0, 10), number: (n) => String(n) },
+    // Local time, as the app shows it (the tests set the time zone).
+    format: { time: (ms) => { const d = new Date(ms); return pad2(d.getHours()) + ":" + pad2(d.getMinutes()); },
+      date: (ms) => { const d = new Date(ms); return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()); }, number: (n) => String(n) },
     log: (s) => h.logs.push(s),
-    context: () => ({ watches: [{ id: "w1", name: "Watch", model: "DW-H5600", connected: true,
+    context: () => ({ watches: [{ id: "w1", name: "Watch", model: "DW-H5600", connected: h.connected,
       values: h.location ? { "phone.location": h.location } : {}, settings: opts.watchSettings ?? { night_start: "19:00", night_end: "01:00" } }] }),
     watch: { notify: (title, message, o) => h.sent.push({ title, message, ...o }) },
-    conditions: { set: (id, v, o) => { h.conditions[id] = { value: v, ...(o || {}) }; h.condSets.push(id); } },
+    conditions: { set: (id, v, o) => { if (opts.refuseConditions) throw new Error("refused"); h.conditions[id] = { value: v, ...(o || {}) }; h.condSets.push(id); } },
+    sources: { setup: (id) => (id in h.sourceOn ? { on: h.sourceOn[id], remindOn: "watch", wait: 15, fields: {}, isDefault: true } : null), skipped: () => {} },
     ui: { show: (b, o) => h.shown.push({ blocks: b, ...o }) },
     every: (m, fn) => h.timers.push({ m, fn }),
     after: (ms, fn) => { if (h.delays.length >= 4) throw new Error("more than 4 waiting"); h.delays.push({ ms, fn }); },
@@ -69,9 +84,15 @@ function plugin(opts = {}) {
   h.tick = (at) => { if (at !== undefined) h.now = at; h.timers[0].fn(); };
   h.fire = () => { const d = h.delays.shift(); h.now += d.ms; d.fn(); };
   h.blocks = () => h.shown[h.shown.length - 1].blocks;
+  h.event = (kind, e = {}) => { assert.ok(h.handlers[kind], "listens to " + kind); h.handlers[kind](e); };
   return h;
 }
 const fns = plugin().ctx;
+// The plugin's top-level constants (not on its global object).
+const MOMENTS = vm.runInContext("MOMENTS", fns), METHODS = vm.runInContext("METHODS", fns);
+const pad2 = (n) => String(n).padStart(2, "0");
+// Runs fn with the process (and so the plugin's Date) in time zone tz.
+function inTZ(tz, fn) { const was = process.env.TZ; process.env.TZ = tz; try { return fn(); } finally { process.env.TZ = was; } }
 
 // "HH:MM" of ms in a time zone, and the minutes between two such texts.
 const hm = (ms, tz) => new Date(ms).toLocaleTimeString("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -129,7 +150,9 @@ test("automatic method by country: the prior table (Turkey and Europe Diyanet, U
     qatar: [[25.29, 51.53]], kuwait: [[29.38, 47.98]],
     singapore: [[1.35, 103.82], [-6.21, 106.85], [3.14, 101.69], [4.89, 114.94], [-7.25, 112.75], [5.98, 116.07]],
     mwl: [[33.97, -6.85], [36.81, 10.18], [36.75, 3.06], [36.2, 37.13], [36.34, 43.13], [31.95, 35.93], [26.23, 50.59], [19.43, -99.13],
-      [27.72, 85.32], [6.93, 79.86], [34.53, 69.17], [35.69, 51.39], [6.52, 3.38], [-33.87, 151.21], [35.68, 139.69], [-23.55, -46.63], [33.89, 35.5]],
+      [27.72, 85.32], [6.93, 79.86], [34.53, 69.17], [6.52, 3.38], [-33.87, 151.21], [35.68, 139.69], [-23.55, -46.63], [33.89, 35.5],
+      [43.06, 141.35], [33.31, 44.37], [30.51, 47.81], [34.34, 62.2]],
+    tehran: [[35.69, 51.39], [32.65, 51.67], [36.3, 59.6], [29.59, 52.58], [34.64, 50.88], [38.08, 46.29], [27.18, 56.27], [31.32, 48.67]],
   };
   for (const [method, places] of Object.entries(cases)) {
     for (const [lat, lon] of places) assert.equal(fns.islamRule({ lat, lon }, {}).method, method, lat + ", " + lon);
@@ -323,8 +346,8 @@ test("windows: the value now and when it changes; merged when they touch", () =>
 // ---------------- The plugin with the app's API ----------------
 
 const at = (s) => Date.parse(s + ":00Z");
-// Mecca (rounded 21.40, 39.85), UTC clock in these tests: 15 April 2026 Dhuhr 09:21, Asr 12:52, Maghrib 15:45, Isha 17:15 UTC.
-function day(h) { return fns.plan({ lat: 21.4, lon: 39.85 }, { tr: "islam", on: {}, adj: {}, times: {} }, "2026-04-15", 1).filter((m) => m.date === "2026-04-15"); }
+// Mecca (21.42, 39.83 as the app gives it), UTC clock in these tests: 15 April 2026 Dhuhr 09:21, Asr 12:52, Maghrib 15:45, Isha 17:15 UTC.
+function day(h) { return fns.plan({ lat: 21.42, lon: 39.83 }, { tr: "islam", on: {}, adj: {}, times: {} }, "2026-04-15", 1).filter((m) => m.date === "2026-04-15"); }
 const MOMENT = Object.fromEntries(day().map((m) => [m.id, m.t]));
 
 test("delivery: the first run only takes note, then a message at the minute with the next one; each once", () => {
@@ -348,11 +371,11 @@ test("delivery: up to 20 min late still sent, later skipped with a log line", ()
   h.tick();
   h.tick(MOMENT.dhuhr + 14 * MIN);
   assert.equal(h.sent.length, 1);
-  assert.ok(h.logs.some((l) => /dhuhr sent, 14 min late/.test(l)));
+  assert.ok(h.logs.some((l) => /^at: 1 moment sent, 14 min late$/.test(l)));
   h.tick(MOMENT.asr + 21 * MIN);
-  assert.ok(h.logs.some((l) => /asr .*missed, 21 min late/.test(l)), "Asr missed between runs");
+  assert.ok(h.logs.some((l) => /^at: 1 moment missed, 21 min late/.test(l)), "Asr missed between runs");
   h.tick(MOMENT.maghrib + 25 * MIN);
-  assert.ok(h.logs.some((l) => /maghrib .*missed, 25 min late/.test(l)));
+  assert.ok(h.logs.some((l) => /^at: 1 moment missed, 25 min late/.test(l)));
   assert.equal(h.sent.length, 1);
 });
 
@@ -408,7 +431,7 @@ test("night: a moment in the watch's night window is not sent unless Also during
   h.tick();
   h.tick(MOMENT.maghrib);
   assert.equal(h.sent.length, 0);
-  assert.ok(h.logs.some((l) => /maghrib: in your night, not sent/.test(l)));
+  assert.ok(h.logs.some((l) => /^at: 1 moment in your night, not sent$/.test(l)));
   const k = plugin({ now: MOMENT.maghrib - 30 * MIN, watchSettings: ws, settings: { night_too: true } });
   k.tick();
   k.tick(MOMENT.maghrib);
@@ -509,7 +532,7 @@ test("texts: EN and NL have the same keys, no em dash, none of the words the app
     assert.ok(!/provider|source|fact|automation|bron|feit|automatisering/i.test(v), k + ": " + v);
   }
   assert.match(MANIFEST, /^beta: true$/m);
-  assert.match(MANIFEST, /^version: 0\.1\.1$/m);
+  assert.match(MANIFEST, /^version: 0\.1\.2$/m);
 });
 
 test("a run with the full plan stays well under the app's 200 ms", () => {
@@ -526,4 +549,231 @@ test("conditions: after a restart all are set again, the app forgot them while t
   const k = plugin({ now: MOMENT.asr - 9 * MIN, store: h.store });
   k.tick();
   assert.equal(k.condSets.length, 4);
+});
+
+// ---------------- Fixes of the 0.1.1 review (each fails on 0.1.1) ----------------
+
+const localDate = (ms) => { const d = new Date(ms); return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()); };
+const PLAIN = { on: {}, adj: {}, times: {} };
+
+test("date line: every moment lands on its own local date (Apia, Kiritimati, Tongatapu), candles on Friday; Auckland unchanged", () => {
+  for (const [tz, lat, lon] of [["Pacific/Apia", -13.83, -171.76], ["Pacific/Kiritimati", 1.87, -157.4], ["Pacific/Tongatapu", -21.14, -175.2], ["Pacific/Auckland", -36.85, 174.76]]) {
+    inTZ(tz, () => {
+      const j = fns.plan(P(lat, lon), { tr: "judaism", ...PLAIN }, "2026-06-12", 2);
+      for (const m of j) assert.equal(localDate(m.t), m.date, tz + " " + m.key);
+      const candles = j.find((m) => m.id === "candles");
+      assert.equal(new Date(candles.t).getDay(), 5, tz + ": candle lighting on a Friday");
+      assert.equal(new Date(j.find((m) => m.id === "havdalah").t).getDay(), 6, tz + ": havdalah on a Saturday");
+      const i = fns.plan(P(lat, lon), { tr: "islam", ...PLAIN }, "2026-02-18", 1);
+      for (const m of i) assert.equal(localDate(m.t), m.date, tz + " " + m.key);
+      assert.ok(i.some((m) => m.id === "imsak"), tz + ": 1 Ramadan has Imsak on its own day");
+    });
+  }
+  // Auckland (UTC+12, +13 in summer, at 174.8 E): the sun's date is the local date, as before; Apia's is the day before.
+  inTZ("Pacific/Auckland", () => { for (const d of ["2026-06-12", "2026-12-12"]) assert.equal(fns.sunDate(d, 174.76), d); });
+  inTZ("Pacific/Apia", () => assert.equal(fns.sunDate("2026-06-12", -171.76), "2026-06-11"));
+  // The page on Friday morning in Apia: today's candle lighting is Friday's.
+  inTZ("Pacific/Apia", () => {
+    const now = new Date(2026, 5, 12, 8, 0).getTime();
+    const h = plugin({ now, location: { latitude: -13.83, longitude: -171.76 }, settings: { tradition: "o_judaism" } });
+    h.tick();
+    const list = h.blocks().find((b) => b.type === "list");
+    const c = list.items.find((x) => x.title === "Candle lighting");
+    assert.ok(c, "candle lighting on Friday's list");
+    const want = fns.plan(P(-13.83, -171.76), { tr: "judaism", ...PLAIN }, "2026-06-12", 1).find((m) => m.id === "candles").t;
+    assert.equal(c.trailing, hm(want, "Pacific/Apia"));
+    assert.equal(localDate(want), "2026-06-12");
+  });
+});
+
+test("runs on what the app fires: the page shows when the watch connects, a changed tradition at the next values", () => {
+  const h = plugin({ now: MOMENT.asr - 60 * MIN });
+  assert.equal(h.shown.length, 0, "nothing at load (ui.show is refused at the top level)");
+  assert.match(MANIFEST, /^  events: \[WATCH_CONNECTION_CHANGED, WATCH_VALUES_CHANGED\]$/m);
+  h.event("WATCH_CONNECTION_CHANGED", { fields: { connected: true } });
+  assert.equal(h.shown.length, 1);
+  h.settings.tradition = "o_judaism";
+  h.now += MIN;
+  h.event("WATCH_VALUES_CHANGED", {});
+  assert.ok(h.blocks().some((b) => b.id === "on.havdalah"), "the new tradition's switches");
+  const n = h.shown.length;
+  h.event("WATCH_CONNECTION_CHANGED", { fields: { connected: false } });
+  assert.equal(h.shown.length, n, "a disconnect does not run");
+});
+
+test("watch not connected at the moment: kept, sent when it connects within 20 min, else a missed line", () => {
+  const h = plugin({ now: MOMENT.asr - 60 * MIN });
+  h.tick();
+  h.connected = false;
+  h.tick(MOMENT.asr);
+  assert.equal(h.sent.length, 0);
+  assert.ok(!("at:2026-04-15:asr" in h.store.sent), "not marked as given");
+  h.connected = true;
+  h.now = MOMENT.asr + 5 * MIN;
+  h.event("WATCH_CONNECTION_CHANGED", { fields: { connected: true } });
+  assert.equal(h.sent.length, 1);
+  assert.ok(h.logs.includes("at: 1 moment sent, 5 min late"));
+  const k = plugin({ now: MOMENT.asr - 60 * MIN });
+  k.tick();
+  k.connected = false;
+  k.tick(MOMENT.asr);
+  k.connected = true;
+  k.tick(MOMENT.asr + 25 * MIN);
+  assert.equal(k.sent.length, 0);
+  assert.ok(k.logs.some((l) => /^at: 1 moment missed, 25 min late/.test(l)));
+});
+
+test("night (Also during your night off): judged when the message goes out, not at the moment", () => {
+  const hhmm = (ms) => hm(ms, "UTC");
+  // Night ends 5 min before Asr: the reminder 15 min before falls inside it.
+  const a = plugin({ now: MOMENT.asr - 120 * MIN, settings: { reminder: "15 min" }, watchSettings: { night_start: hhmm(MOMENT.asr - 20 * MIN), night_end: hhmm(MOMENT.asr - 5 * MIN) } });
+  a.tick();
+  a.tick(MOMENT.asr - 15 * MIN);
+  assert.equal(a.sent.length, 0, "reminder inside the night");
+  // Night from Asr: the reminder 15 min before is outside it.
+  const b = plugin({ now: MOMENT.asr - 120 * MIN, settings: { reminder: "15 min" }, watchSettings: { night_start: hhmm(MOMENT.asr), night_end: hhmm(MOMENT.asr + 60 * MIN) } });
+  b.tick();
+  b.tick(MOMENT.asr - 15 * MIN);
+  assert.equal(b.sent.length, 1, "reminder before the night");
+  // Night from 5 min after Asr: Asr found 14 min late falls inside it.
+  const c = plugin({ now: MOMENT.asr - 120 * MIN, watchSettings: { night_start: hhmm(MOMENT.asr + 5 * MIN), night_end: hhmm(MOMENT.asr + 60 * MIN) } });
+  c.tick();
+  c.tick(MOMENT.asr + 14 * MIN);
+  assert.equal(c.sent.length, 0, "late message inside the night");
+});
+
+test("a reminder found late says the minutes left", () => {
+  const h = plugin({ now: MOMENT.asr - 120 * MIN, settings: { reminder: "30 min" } });
+  h.tick();
+  h.tick(MOMENT.asr - 12 * MIN);
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.sent[0].message, "In 12 min");
+  assert.match(h.sent[0].reason, /^12 min before Asr$/);
+});
+
+test("manifest defaults: night off, no message for Fajr in 22:00 to 09:30 (Amsterdam, both DST days), Maghrib on its local minute", () => {
+  assert.equal(DEFAULTS.night_too, false);
+  assert.equal(DEFAULTS.reminder, "r_off");
+  const ams = { latitude: 52.37, longitude: 4.9 };
+  for (const date of ["2026-03-29", "2026-10-25"]) {
+    inTZ("Europe/Amsterdam", () => {
+      const m = fns.momentsOf("islam", date, P(52.37, 4.9), {});
+      const start = new Date(+date.slice(0, 4), +date.slice(5, 7) - 1, +date.slice(8, 10), 0, 30).getTime();
+      const h = plugin({ now: start, location: ams, watchSettings: {} });
+      h.tick();
+      h.tick(m.fajr);
+      assert.equal(h.sent.length, 0, date + ": Fajr " + hm(m.fajr, "Europe/Amsterdam") + " is in the night");
+      assert.ok(h.logs.includes("at: 1 moment in your night, not sent"));
+      h.tick(m.maghrib);
+      assert.equal(h.sent.length, 1, date + ": Maghrib sent");
+      assert.equal(h.sent[0].title, "Maghrib " + hm(m.maghrib, "Europe/Amsterdam"));
+      assert.equal(localDate(m.maghrib), date);
+      assert.ok(fns.inNight(new Date(+date.slice(0, 4), +date.slice(5, 7) - 1, +date.slice(8, 10), 9, 29).getTime(), fns.nightSpans({})));
+      assert.ok(!fns.inNight(new Date(+date.slice(0, 4), +date.slice(5, 7) - 1, +date.slice(8, 10), 9, 30).getTime(), fns.nightSpans({})));
+    });
+  }
+});
+
+test("page: a warn note when At the time (or Reminder before, when set) is switched off in the app", () => {
+  const h = plugin({ now: MOMENT.asr - 30 * MIN, sourceOn: { at_time: false } });
+  h.tick();
+  assert.ok(h.blocks().slice(0, 3).some((b) => b.tone === "warn" && b.text === EN.ui_at_off));
+  const k = plugin({ now: MOMENT.asr - 30 * MIN, settings: { reminder: "10 min" }, sourceOn: { before: false } });
+  k.tick();
+  assert.ok(k.blocks().slice(0, 3).some((b) => b.text === EN.ui_before_off));
+  const ok = plugin({ now: MOMENT.asr - 30 * MIN });
+  ok.tick();
+  assert.ok(!ok.blocks().some((b) => b.tone === "warn"));
+});
+
+test("far north: a note names the moments the sun does not reach today (Stockholm Saturday in June)", () => {
+  inTZ("Europe/Stockholm", () => {
+    const h = plugin({ now: new Date(2026, 5, 20, 12, 0).getTime(), location: { latitude: 59.33, longitude: 18.07 }, settings: { tradition: "o_judaism" } });
+    h.tick();
+    const note = h.blocks().find((b) => b.type === "note" && /sun does not get low enough/.test(b.text));
+    assert.ok(note, "a note");
+    assert.match(note.text, /Maariv, Havdalah/);
+  });
+});
+
+test("location: the kept place is used with a note, gone when the phone gives one again", () => {
+  const h = plugin({ now: MOMENT.asr - 30 * MIN });
+  h.tick();
+  assert.ok(!h.blocks().some((b) => b.text === EN.ui_kept_place));
+  h.location = null;
+  h.tick(h.now + 15 * MIN);
+  assert.ok(h.blocks().some((b) => b.text === EN.ui_kept_place));
+  h.location = MECCA;
+  h.tick(h.now + 15 * MIN);
+  assert.ok(!h.blocks().some((b) => b.text === EN.ui_kept_place));
+});
+
+test("logs: no moment, tradition or place in any line", () => {
+  const words = new RegExp("\\b(" + Object.values(MOMENTS).flat().map((m) => m[0]).concat(Object.keys(MOMENTS)).join("|") + ")\\b", "i");
+  for (const tr of ["islam", "judaism", "christianity", "sikhism", "bahai", "hinduism", "zoroastrianism"]) {
+    const h = plugin({ now: Date.parse("2026-04-18T00:00:00Z"), settings: { tradition: "o_" + tr, reminder: "10 min" } });
+    h.handlers["ui:toggle"]({ id: "on.x", value: false });
+    for (let i = 0; i < 96; i++) h.tick(h.now + 15 * MIN);
+    h.connected = false;
+    for (let i = 0; i < 24; i++) h.tick(h.now + 15 * MIN);
+    assert.ok(h.logs.length > 0);
+    for (const l of h.logs) assert.ok(!words.test(l) && !/21\.4|39\.8/.test(l), tr + ": " + l);
+  }
+});
+
+test("location: the times use the app's 2 decimals, not the kept 0.05 degree (Mecca Dhuhr 16 April)", () => {
+  const exact = fns.islam("2026-04-16", P(21.42, 39.83), {}).dhuhr;
+  assert.notEqual(exact, fns.islam("2026-04-16", P(21.4, 39.85), {}).dhuhr, "the two differ by a minute that day");
+  const h = plugin({ now: exact - 60 * MIN });
+  h.tick();
+  h.tick(exact);
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.sent[0].title, "Dhuhr " + hm(exact, "UTC"));
+});
+
+test("a moment switched on just after its time gives no message", () => {
+  const h = plugin({ now: MOMENT.sunrise - 60 * MIN });
+  h.tick();
+  h.tick(MOMENT.sunrise + 10 * MIN);
+  h.handlers["ui:toggle"]({ id: "on.sunrise", value: true });
+  assert.equal(h.sent.length, 0);
+  assert.equal(h.store.on.sunrise, true);
+});
+
+test("a changed tradition: its moments of the last 20 min give no message", () => {
+  const sat = fns.plan(P(21.42, 39.83), { tr: "judaism", ...PLAIN }, "2026-04-18", 1);
+  const t = sat.find((m) => m.id === "mincha_ketana").t;
+  const h = plugin({ now: t - 60 * MIN });
+  h.tick();
+  h.settings.tradition = "o_judaism";
+  h.tick(t + 5 * MIN);
+  assert.equal(h.sent.length, 0);
+});
+
+test("conditions refused by the app: the page still shows and the run ends", () => {
+  const h = plugin({ now: MOMENT.asr - 30 * MIN, refuseConditions: true });
+  h.tick();
+  assert.equal(h.shown.length, 1);
+  assert.ok(h.logs.some((l) => /^condition prayer_now not set: refused$/.test(l)));
+  h.tick(MOMENT.asr);
+  assert.equal(h.sent.length, 1);
+});
+
+test("Next names every moment at that minute (Maariv, Havdalah), on the watch and on the page", () => {
+  const sat = fns.plan(P(21.42, 39.83), { tr: "judaism", ...PLAIN }, "2026-04-18", 1);
+  const k = sat.find((m) => m.id === "mincha_ketana").t, hv = sat.find((m) => m.id === "havdalah").t;
+  const h = plugin({ now: k - 30 * MIN, settings: { tradition: "o_judaism" } });
+  h.tick();
+  h.tick(k);
+  assert.equal(h.sent[0].message, "Next: Maariv, Havdalah " + hm(hv, "UTC"));
+  assert.equal(h.blocks()[0].label, "Next: Maariv, Havdalah");
+});
+
+test("texts: every key the code uses is in EN and NL; Nones", () => {
+  const keys = new Set([...code.matchAll(/\bt\("([a-z_]+)"[,)]/g)].map((m) => m[1]));
+  for (const tr of Object.keys(MOMENTS)) { keys.add("o_" + tr); for (const [id] of MOMENTS[tr]) keys.add("m_" + id); }
+  for (const c of Object.keys(METHODS)) keys.add("c_" + c);
+  for (const k of ["a_hanafi", "a_shafii", "m_maghrib_iftar", "m_rapithwin_winter"]) keys.add(k);
+  for (const k of keys) { assert.ok(k in EN, "en " + k); assert.ok(k in NL, "nl " + k); }
+  assert.equal(EN.m_nona, "Nones");
 });
