@@ -1,0 +1,138 @@
+# What you ate against what the watch says you burned, per day; entries are the app's food data.
+id: calories
+name: Calories
+version: 0.1.0
+# The plugin interface version it was written for.
+spi: 0.4.27
+beta: true
+description: "What you ate against what your watch says you burned, per day: quick add, one tap for foods you had before, a barcode lookup at Open Food Facts, a daily goal and a 30-day chart. What you eat is kept as the app's food data, so other plugins and Health Connect see it too."
+author: ExcuseMi
+permissions:
+  events: [WATCH_VALUES_CHANGED, UNITS_CHANGED]
+  actions: [phone.notify]
+  fetch: [world.openfoodfacts.org]
+  reads: [STEPS]
+  history: [days, food]
+  food: write
+  storage: true
+  timers: true
+  ui: [today]
+settings:
+  - key: goal_mode
+    type: choice
+    label: s_goal_mode
+    description: s_goal_mode_d
+    default: g_fixed
+    options: [g_fixed, g_burned]
+  - key: goal
+    type: number
+    label: s_goal
+    description: s_goal_d
+    default: 2000
+    min: 800
+    max: 6000
+  - key: deficit
+    type: number
+    label: s_deficit
+    description: s_deficit_d
+    default: 500
+    min: 0
+    max: 1500
+  - key: reminder
+    type: boolean
+    label: s_reminder
+    description: s_reminder_d
+    default: false
+strings:
+  en:
+    plugin.name: "Calories"
+    plugin.description: "What you ate against what your watch says you burned, per day: quick add, one tap for foods you had before, a barcode lookup at Open Food Facts, a daily goal and a 30-day chart. What you eat is kept as the app's food data, so other plugins and Health Connect see it too."
+    left: "Left today"
+    over: "Over today"
+    eaten_burned: "Eaten {eaten} · burned {burned}"
+    eaten_only: "Eaten {eaten} · burned not read yet"
+    eaten_of: "Eaten of {goal}"
+    chart: "Eaten and burned"
+    eaten: "Eaten"
+    burned: "Burned"
+    goal: "Goal"
+    week_avg: "Eaten per day, last 7 days: {kcal}"
+    name: "Name (optional)"
+    name_hint: "Kept for the next quick add"
+    keep: "Keep"
+    quick: "Quick add"
+    add: "Add"
+    scan: "Scan a barcode"
+    product: "{name}: {kcal} per 100 g"
+    add_portion: "Add"
+    serving: "1 portion ({grams} g)"
+    per_100: "100 g"
+    grams: "Grams"
+    cancel: "Cancel"
+    not_found: "Not found at Open Food Facts, or without energy: enter it with quick add"
+    lookup_failed: "Open Food Facts did not answer: try again later or use quick add"
+    today: "Today"
+    remove: "Remove"
+    often: "Often"
+    recent: "Recent"
+    forget: "Forget"
+    portion_one: "1 portion"
+    about: "Burned is your watch's energy for the day, an estimate. Tap a food under Often or Recent to add it again. A barcode goes to Open Food Facts (openfoodfacts.org, ODbL); nothing else leaves the phone."
+    reminder_title: "Calories"
+    reminder_text: "Nothing entered today yet"
+    s_goal_mode: "Daily goal"
+    s_goal_mode_d: "A fixed amount, or what your watch says you burned minus a margin"
+    g_fixed: "Fixed"
+    g_burned: "Burned minus a margin"
+    s_goal: "Goal per day (kcal)"
+    s_goal_d: "With a fixed goal"
+    s_deficit: "Margin (kcal)"
+    s_deficit_d: "With Burned minus a margin: how much less than burned. Burned grows through the day as the watch counts"
+    s_reminder: "Reminder at 20:00"
+    s_reminder_d: "A phone notification when nothing is entered that day"
+  nl:
+    plugin.name: "Calorieën"
+    plugin.description: "Wat je at tegenover wat je horloge zegt dat je verbruikte, per dag: snel toevoegen, met één tik wat je eerder at, een barcode opzoeken bij Open Food Facts, een dagdoel en een grafiek van 30 dagen. Wat je eet wordt bewaard als voedingsgegevens van de app, dus andere plugins en Health Connect zien het ook."
+    left: "Over vandaag"
+    over: "Te veel vandaag"
+    eaten_burned: "Gegeten {eaten} · verbruikt {burned}"
+    eaten_only: "Gegeten {eaten} · verbruik nog niet gelezen"
+    eaten_of: "Gegeten van {goal}"
+    chart: "Gegeten en verbruikt"
+    eaten: "Gegeten"
+    burned: "Verbruikt"
+    goal: "Doel"
+    week_avg: "Gegeten per dag, laatste 7 dagen: {kcal}"
+    name: "Naam (optioneel)"
+    name_hint: "Voor de volgende keer snel toevoegen"
+    keep: "Bewaren"
+    quick: "Snel toevoegen"
+    add: "Toevoegen"
+    scan: "Barcode scannen"
+    product: "{name}: {kcal} per 100 g"
+    add_portion: "Toevoegen"
+    serving: "1 portie ({grams} g)"
+    per_100: "100 g"
+    grams: "Gram"
+    cancel: "Annuleren"
+    not_found: "Niet gevonden bij Open Food Facts, of zonder energie: vul het in bij snel toevoegen"
+    lookup_failed: "Open Food Facts gaf geen antwoord: probeer het later opnieuw of gebruik snel toevoegen"
+    today: "Vandaag"
+    remove: "Verwijderen"
+    often: "Vaak"
+    recent: "Recent"
+    forget: "Vergeten"
+    portion_one: "1 portie"
+    about: "Verbruikt is de energie van je horloge voor de dag, een schatting. Tik op iets onder Vaak of Recent om het nog eens toe te voegen. Een barcode gaat naar Open Food Facts (openfoodfacts.org, ODbL); verder verlaat niets de telefoon."
+    reminder_title: "Calorieën"
+    reminder_text: "Vandaag nog niets ingevuld"
+    s_goal_mode: "Dagdoel"
+    s_goal_mode_d: "Een vast aantal, of wat je horloge zegt dat je verbruikte min een marge"
+    g_fixed: "Vast"
+    g_burned: "Verbruikt min een marge"
+    s_goal: "Doel per dag (kcal)"
+    s_goal_d: "Bij een vast doel"
+    s_deficit: "Marge (kcal)"
+    s_deficit_d: "Bij Verbruikt min een marge: hoeveel minder dan verbruikt. Verbruikt groeit door de dag terwijl het horloge telt"
+    s_reminder: "Herinnering om 20:00"
+    s_reminder_d: "Een melding op de telefoon als er die dag niets is ingevuld"
