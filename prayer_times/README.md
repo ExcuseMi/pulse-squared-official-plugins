@@ -14,4 +14,4 @@ the conditions `prayer_now` and `next_within_5`, `_15`, `_30`, and today's times
 - Zoroastrianism: Uzerin at solar noon + 3 h, Ushahin at solar midnight, Rapithwin 21 March to 22 October (Fasli).
 - Delivery: the app runs plugin timers every 15 min (later in the background); a moment within 15 min gets a timer to
   its minute while the app runs. Up to 20 min late is still sent. The watch's own alarms are not open to plugins.
-- Your night: off by default, so a moment in the watch's night window (else 22:00 to 09:30) gives no message.
+- Your night: on by default, so a moment in your night (like Fajr) also gives a message; switch it off to keep the watch's night window (else 22:00 to 09:30) quiet.

@@ -1,7 +1,7 @@
 # The prayer times of one tradition, worked out on the phone from its location, on the watch and in When rules.
 id: prayer_times
 name: Prayer times
-version: 0.1.0
+version: 0.1.1
 # The plugin interface version it was written for.
 spi: 0.4.27
 beta: true
@@ -65,7 +65,7 @@ settings:
     type: boolean
     label: s_night
     description: s_night_d
-    default: false
+    default: true
   - key: method
     type: choice
     label: s_method
@@ -133,7 +133,7 @@ strings:
     s_now: "Prayer time now lasts"
     s_now_d: "How long the condition Prayer time now stays yes after a moment"
     s_night: "Also during your night"
-    s_night_d: "Off: no message for a moment in your night (the watch's night window and bedtime to wake-up, else 22:00 to 09:30). Fajr often falls in it"
+    s_night_d: "On: a moment in your night also gives a message, like Fajr. Off: none in the watch's night window and bedtime to wake-up, else 22:00 to 09:30"
     s_method: "Islam: calculation method"
     s_method_d: "Automatic by country picks the method used where you are"
     o_auto: "Automatic by country"
@@ -252,7 +252,7 @@ strings:
     s_now: "Nu gebedstijd duurt"
     s_now_d: "Hoe lang de voorwaarde Nu gebedstijd ja blijft na een moment"
     s_night: "Ook tijdens je nacht"
-    s_night_d: "Uit: geen bericht voor een moment in je nacht (de nachttijd van het horloge en bedtijd tot opstaan, anders 22:00 tot 09:30). Fajr valt daar vaak in"
+    s_night_d: "Aan: ook een bericht voor een moment in je nacht, zoals Fajr. Uit: geen in de nachttijd van het horloge en bedtijd tot opstaan, anders 22:00 tot 09:30"
     s_method: "Islam: berekeningsmethode"
     s_method_d: "Automatisch per land kiest de methode van waar je bent"
     o_auto: "Automatisch per land"

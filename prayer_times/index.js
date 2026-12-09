@@ -287,7 +287,7 @@ function config() {
   return {
     tr: MOMENTS[tr] ? tr : "islam", method: opt(s.method, "auto"), asr: opt(s.asr, "auto"), rule: opt(s.high_lat, "auto"),
     hijri: num(s.hijri_adjust, 0), ramadan: s.ramadan !== false, candles: num(s.candles, 18), amrit: num(s.amrit, 180),
-    rem: num(s.reminder, 0), win: num(s.now_minutes, 20), nightToo: s.night_too === true,
+    rem: num(s.reminder, 0), win: num(s.now_minutes, 20), nightToo: s.night_too !== false,
     on: storage.get("on") || {}, times: storage.get("times") || {}, adj: storage.get("adj") || {},
   };
 }

@@ -509,7 +509,7 @@ test("texts: EN and NL have the same keys, no em dash, none of the words the app
     assert.ok(!/provider|source|fact|automation|bron|feit|automatisering/i.test(v), k + ": " + v);
   }
   assert.match(MANIFEST, /^beta: true$/m);
-  assert.match(MANIFEST, /^version: 0\.1\.0$/m);
+  assert.match(MANIFEST, /^version: 0\.1\.1$/m);
 });
 
 test("a run with the full plan stays well under the app's 200 ms", () => {
