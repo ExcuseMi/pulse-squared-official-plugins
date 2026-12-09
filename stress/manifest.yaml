@@ -1,7 +1,7 @@
 # Stress and energy level estimated from heart rate while still, steps and energy per hour, and the night.
 id: stress
 name: Stress
-version: 0.1.0
+version: 0.1.1
 # The plugin interface version it was written for.
 spi: 0.4.27
 beta: true
@@ -11,7 +11,7 @@ permissions:
   events: [WATCH_HEALTH_READ_DONE]
   actions: [watch.notify]
   history: [days, hours, heart_rate, nights, workouts]
-  reads: [PHONE_STATE, BODY_PROFILE]
+  reads: [PHONE_STATE, BODY_PROFILE, WATCH_SETTINGS]
   storage: true
   timers: true
   ui: [today]
@@ -43,12 +43,12 @@ strings:
     now: "Now: {level}"
     calm_share: "Calm or low: {calm}"
     no_rest: "Waiting for a resting heart rate from the watch"
+    no_hr: "No heart rate while still yet"
     level_calm: "calm"
     level_low: "low"
     level_medium: "medium"
     level_high: "high"
     per_hour: "Stress minutes per hour"
-    stress_per_hour: "Stress minutes per hour"
     per_day: "Stress minutes per day"
     advice: "Your HRV has been low and your resting heart rate high for 2 days. Take it easier today."
     hrv: "Heart rate variability"
@@ -72,6 +72,8 @@ strings:
     energy_label: "Energy level"
     energy_sub: "Started at {start} · stress today {stress}"
     energy_wait: "Shows after the watch's next health read"
+    energy_no_night: "Waiting for last night's sleep from the watch"
+    date_time: "{date}, {time}"
     energy_day: "Energy today"
     energy_days: "Energy per day"
     energy_morning: "Morning"
@@ -80,7 +82,7 @@ strings:
     energy_setting: "Energy level"
     energy_setting_description: "A level from 0 to 100 that a good night fills and activity and stress use"
     prompt_setting: "Breathing prompt on the watch"
-    prompt_setting_description: "After a while of high stress while you sit still. Not at night, while driving or asleep, at most once every 2 hours"
+    prompt_setting_description: "After a while of high stress while you sit still. Not at night (22:00 to 09:00 and the watch's night window), while driving, asleep or on Do Not Disturb, at most once every 2 hours"
     prompt_minutes_setting: "Minutes of high stress first"
     prompt_minutes_description: "How long the stress lasts before the prompt"
   nl:
@@ -93,12 +95,12 @@ strings:
     now: "Nu: {level}"
     calm_share: "Rustig of laag: {calm}"
     no_rest: "Wacht op een rusthartslag van het horloge"
+    no_hr: "Nog geen hartslag terwijl je stilzat"
     level_calm: "rustig"
     level_low: "laag"
     level_medium: "middel"
     level_high: "hoog"
     per_hour: "Stressminuten per uur"
-    stress_per_hour: "Stressminuten per uur"
     per_day: "Stressminuten per dag"
     advice: "Je HRV is al 2 dagen laag en je rusthartslag hoog. Doe het vandaag wat rustiger aan."
     hrv: "Hartslagvariabiliteit"
@@ -122,6 +124,8 @@ strings:
     energy_label: "Energie"
     energy_sub: "Begon op {start} · stress vandaag {stress}"
     energy_wait: "Staat er na de volgende gezondheidsuitlezing van het horloge"
+    energy_no_night: "Wacht op de slaap van afgelopen nacht van het horloge"
+    date_time: "{date}, {time}"
     energy_day: "Energie vandaag"
     energy_days: "Energie per dag"
     energy_morning: "Ochtend"
@@ -130,6 +134,6 @@ strings:
     energy_setting: "Energie"
     energy_setting_description: "Een niveau van 0 tot 100 dat een goede nacht aanvult en dat beweging en stress verbruiken"
     prompt_setting: "Ademhalingsmelding op het horloge"
-    prompt_setting_description: "Na een tijd hoge stress terwijl je stilzit. Niet 's nachts, tijdens het rijden of als je slaapt, hooguit eens per 2 uur"
+    prompt_setting_description: "Na een tijd hoge stress terwijl je stilzit. Niet 's nachts (22:00 tot 09:00 en het nachtvenster van het horloge), tijdens het rijden, als je slaapt of op Niet storen, hooguit eens per 2 uur"
     prompt_minutes_setting: "Eerst zoveel minuten hoge stress"
     prompt_minutes_description: "Hoe lang de stress duurt voor de melding"
