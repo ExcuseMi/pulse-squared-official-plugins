@@ -13,7 +13,8 @@ forecast (no account; "Weather data by Open-Meteo.com", CC BY 4.0). A port of th
 - Settings: morning check time (06:00 to 10:00, every half hour), also say when dry, How early (15, 30 or 60 min).
 - Network: only `api.open-meteo.com` and `air-quality-api.open-meteo.com`. The forecast at most hourly (sooner after
   a move over 5 km, never twice within 10 min); the 15-minute rain steps once per quarter. The phone's coarse location
-  is rounded to 0.05 degree (about 5 km) and never logged.
+  is rounded to 0.05 degree (about 5 km) and never logged. Several watches at once: one forecast for all of them, each
+  watch gets its own messages and conditions.
 - Failures: offline or HTTP errors keep the kept forecast (within 25 km) and try again after 10 min; an answer that is
   not Open-Meteo's is a failure; no location uses the kept forecast; HTTP 429 waits its Retry-After (at most 6 h) or 1 h.
 
@@ -24,8 +25,8 @@ pollen, air quality, parsing, schedule, rain check) against this plugin: `test/w
 
 1. The rain check (15-minute steps) runs every quarter while the plugin is on; the built-in runs it only while a
    routine or rule uses a rain condition (a plugin cannot see that). About 4 small requests an hour more.
-2. Timing: the plugin runs on the app's 15-minute timer (in the background up to 15 min late) and when the watch
-   connects; the built-in has an exact alarm just after each quarter. Rain conditions and the trigger can come later.
+2. Timing: the plugin runs on the app's 15-minute timer (in the background up to 15 min late), when it starts, when a
+   setting changes and when the watch connects; the built-in has an exact alarm just after each quarter. Rain conditions and the trigger can come later.
 3. Day boundaries (08:00, 22:00, the morning check, the date of a day) use the forecast place's UTC offset, not the
    phone's time zone. The same unless the phone and the place differ, or a DST change falls in the 2 days. Clock
    times in messages use the app's format (time zone, 12/24 h) like the built-in.

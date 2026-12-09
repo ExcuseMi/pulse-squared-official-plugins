@@ -1,9 +1,9 @@
 # What you ate against what the watch says you burned, per day; entries are the app's food data.
 id: calories
 name: Calories
-version: 0.1.1
+version: 0.1.2
 # The plugin interface version it was written for.
-spi: 0.4.27
+spi: 0.4.28
 beta: true
 description: "What you ate against what your watch says you burned, per day: quick add, one tap for foods you had before, a barcode lookup at Open Food Facts, a daily goal and a 30-day chart. What you eat is kept as the app's food data, so other plugins and Health Connect see it too."
 author: ExcuseMi

@@ -68,9 +68,15 @@ function checkBlocks(b) {
   }
 }
 
+const store = (o) => ({
+  get: (k) => (k in o ? JSON.parse(JSON.stringify(o[k])) : undefined),
+  set: (k, v) => { o[k] = JSON.parse(JSON.stringify(v)); },
+  remove: (k) => { delete o[k]; }, keys: () => Object.keys(o),
+});
+
 function plugin(opts = {}) {
   const lang = opts.dutch ? NL : EN;
-  const h = { now: opts.now ?? at(15), store: opts.store ?? {}, timers: [], handlers: {}, sent: [], logs: [], shown: [], data: opts.data ?? {}, calls: 0 };
+  const h = { now: opts.now ?? at(15), store: opts.store ?? {}, shared: opts.shared ?? {}, timers: [], handlers: {}, sent: [], logs: [], shown: [], data: opts.data ?? {}, calls: 0 };
   class FakeDate extends Date {
     constructor(...a) { if (a.length) super(...a); else super(h.now); }
     static now() { return h.now; }
@@ -79,18 +85,16 @@ function plugin(opts = {}) {
   const ctx = {
     Date: FakeDate,
     settings: { ...DEFAULTS, ...(opts.settings || {}) },
-    storage: {
-      get: (k) => (k in h.store ? JSON.parse(JSON.stringify(h.store[k])) : undefined),
-      set: (k, v) => { h.store[k] = JSON.parse(JSON.stringify(v)); },
-      remove: (k) => { delete h.store[k]; }, keys: () => Object.keys(h.store),
-    },
+    // As JsStorage: the instance's own store and storage.shared, one of all instances (pass the same opts.shared).
+    storage: { ...store(h.store), shared: store(h.shared) },
+    plugin: Object.freeze({ id: "js:stress", version: /^version: (.+)$/m.exec(MANIFEST)[1], watch: opts.watch ?? null }),
     t: (k, args) => {
       if (!(k in lang)) throw new Error("missing string " + k);
       return String(lang[k]).replace(/\{(\w+)\}/g, (_, a) => { if (args?.[a] === undefined) throw new Error("missing {" + a + "} for " + k); return String(args[a]); });
     },
     format: { time: (ms) => { const d = new Date(ms); return p2(d.getHours()) + ":" + p2(d.getMinutes()); }, date: (ms) => localDate(ms), number: (n) => String(n) },
     log: (s) => h.logs.push(s),
-    context: () => ({ watches: [{ id: "w1", name: "Watch", model: "DW-H5600", connected: true, values: {}, profile: { birthDate: "1986-05-01" }, ...(opts.watchSettings ? { settings: opts.watchSettings } : {}) }], phone: opts.phone ?? {} }),
+    context: () => ({ watches: opts.watches ?? [{ id: "w1", name: "Watch", model: "DW-H5600", connected: true, values: {}, profile: { birthDate: "1986-05-01" }, ...(opts.watchSettings ? { settings: opts.watchSettings } : {}) }], phone: opts.phone ?? {} }),
     watch: { notify: (title, message, o) => { if (h.notifyThrows) throw new Error(h.notifyThrows); h.sent.push({ title, message, ...o }); } },
     ui: { show: (b, o) => { checkBlocks(b); h.shown.push({ blocks: b, ...o }); } },
     history: async (kind, r) => {
@@ -108,7 +112,8 @@ function plugin(opts = {}) {
   vm.runInContext(code, ctx);
   h.ctx = ctx;
   h.tick = async () => { await h.timers[0].fn(); };
-  h.read = async () => { await h.handlers.WATCH_HEALTH_READ_DONE({}); };
+  h.read = async (e) => { await h.handlers.WATCH_HEALTH_READ_DONE(e || {}); };
+  h.fire = async (k, e) => { await h.handlers[k](e || {}); };
   h.blocks = () => h.shown[h.shown.length - 1].blocks;
   return h;
 }
@@ -365,7 +370,8 @@ const warn = (b) => b.filter((x) => x.tone === "warn");
 
 test("defaults: energy on, the prompt off, 20 min", () => {
   assert.deepEqual(DEFAULTS, { energy: true, prompt: false, prompt_minutes: "20" });
-  assert.match(MANIFEST, /^version: 0\.1\.1$/m);
+  assert.match(MANIFEST, /^version: 0\.1\.2$/m);
+  assert.match(MANIFEST, /^spi: 0\.4\.28$/m);
   assert.match(MANIFEST, /^beta: true$/m);
 });
 
@@ -395,6 +401,40 @@ test("energy off: the advice, stress today and its hours", async () => {
   const b = h.blocks();
   assert.deepEqual(Array.from(b.slice(0, 3), (x) => x.type + ":" + (x.label || x.tone)), ["note:warn", "value:Stress today", "chart:Stress minutes per hour"]);
   assert.equal(h.store["d:" + DAY].energy, undefined);
+});
+
+// 0.4.28: drawn when the plugin starts, without waiting for the 15-minute timer.
+test("the page is drawn on PLUGIN_STARTED", async () => {
+  const h = plugin({ now: at(14, 56), data: data() });
+  await h.fire("PLUGIN_STARTED");
+  assert.equal(h.shown.length, 1);
+  assert.ok(h.store["d:" + DAY].min > 0);
+});
+
+// 0.4.28: a changed setting recomputes at once; energy switched on scores the days scored without it again.
+test("SETTINGS_CHANGED: energy switched on gives the older days their energy", async () => {
+  const h = plugin({ now: at(14, 56), data: data(), settings: { energy: false } });
+  for (let i = 0; i < 4; i++) await h.tick();
+  const withEnergy = () => Object.keys(h.store).filter((k) => k.startsWith("d:") && h.store[k].energy).length;
+  assert.equal(withEnergy(), 0);
+  h.ctx.settings.energy = true;
+  await h.fire("SETTINGS_CHANGED", { fields: { key: "energy" } });
+  assert.equal(h.shown.length, 5, "drawn again");
+  assert.ok(withEnergy() >= 6, "older days again, not only today and yesterday: " + withEnergy());
+  assert.ok(h.blocks().some((x) => x.label === "Energy level"));
+});
+
+// 0.4.28: several watches at once, the body profile and night window are this instance's watch's.
+test("the watch of this instance (plugin.watch), else the one of the health read", async () => {
+  const watches = [{ id: "w1", connected: true, values: {}, profile: { birthDate: "1950-01-01" }, settings: { night_start: "23:00", night_end: "06:00" } },
+    { id: "w2", connected: false, values: {}, profile: { birthDate: "1990-01-01" }, settings: { night_start: "01:00", night_end: "05:00" } }];
+  const own = plugin({ watches, watch: { id: "w2", address: null, name: "Second", model: "GBX-100" } });
+  assert.equal(own.ctx.profile().birthDate, "1990-01-01");
+  assert.equal(own.ctx.watchSettings().night_start, "01:00");
+  const one = plugin({ watches, data: data() });
+  assert.equal(one.ctx.profile().birthDate, "1950-01-01", "one watch at a time: the connected one");
+  await one.read({ watch: "w2" });
+  assert.equal(one.ctx.profile().birthDate, "1990-01-01", "the watch the read was of");
 });
 
 test("B1 the advice is for today only and goes when no new night comes in", async () => {

@@ -3,7 +3,8 @@
 // is: already the day's total (resting included), nothing is added to it.
 // Storage holds caches only: "recent" foods (name, kcal per portion, last amount, how often), "next" the next row id,
 // "name" the name waiting for the next quick add, "off:<code>" looked-up products (with the day they were asked),
-// "pending" the scanned product waiting for a portion, "note" a line about the last scan, add or remove.
+// "pending" the scanned product waiting for a portion, "note" a line about the last scan, add or remove. Shared by all
+// instances (several watches): "reminded" the day the 20:00 reminder went out, so it comes once.
 // Energy is kept in kcal; the page shows and takes the app's unit (kcal or kJ).
 // Days are calendar days in the phone's zone (a clock change day has 23 or 25 hours).
 
@@ -13,9 +14,8 @@ const MAX_NAME = 100; // food.add refuses a longer name
 const MAX_PRODUCTS = 300; // looked-up products kept; the oldest go first
 const PRODUCT_DAYS = 30; // a looked-up product is asked again after this many days
 const KJ = 4.184;
-const SELF = "js:calories"; // food entries this plugin wrote; only those can be removed
 const OFF = "https://world.openfoodfacts.org/api/v2/product/";
-const AGENT = "PulseSquared-calories/0.1.1 (https://github.com/ExcuseMi/pulse-squared-official-plugins)";
+function agent() { return "PulseSquared-calories/" + plugin.version + " (https://github.com/ExcuseMi/pulse-squared-official-plugins)"; }
 
 function pad(n) { return (n < 10 ? "0" : "") + n; }
 function dayOf(ms) { const d = new Date(ms); return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); }
@@ -36,17 +36,14 @@ function serial(fn) {
   return next;
 }
 
-// Today so far from the watch (context, new after each read) when that read is of today, else today's day record; null
-// when the watch gave none. After midnight the context still holds yesterday's last read until the next one.
-function burnedToday(days, today) {
+// Today so far from this instance's watch (else the connected one), new after each read; null when it is not read
+// today yet (the app leaves it out after midnight until the first read of the day), never 0.
+function burnedToday() {
   const ws = context().watches || [];
-  const w = ws.find((x) => x.connected) || ws[0];
-  const vals = (w && w.values) || {};
-  const v = vals["health.kcal_today"];
-  const at = vals["health.recorded_at"];
-  if (typeof v === "number" && typeof at === "string" && at.slice(0, 10) === today) return v;
-  const d = (days || []).find((x) => x.date === today);
-  return d && typeof d.kcal === "number" ? d.kcal : null;
+  const own = plugin.watch;
+  const w = (own && ws.find((x) => x.id === own.id)) || ws.find((x) => x.connected) || ws[0];
+  const v = w && w.values ? w.values["health.kcal_today"] : undefined;
+  return typeof v === "number" ? v : null;
 }
 
 // The 7 calendar days before today.
@@ -124,7 +121,7 @@ async function blocks() {
   const byDate = {};
   days.forEach((d) => { byDate[d.date] = d; });
   const eatenToday = entries.reduce((s, e) => s + (e.kcal || 0), 0);
-  const burned = burnedToday(days, today);
+  const burned = burnedToday();
   const goal = goalFor(burned, days, now);
   const left = goal - eatenToday;
 
@@ -172,7 +169,7 @@ async function blocks() {
   // Every plugin's food of today; only this plugin's own entries can be removed here.
   if (entries.length) out.push({ type: "list", id: "today", label: t("today"), items: entries.slice(-20).reverse().map((e) => {
     const item = { id: String(e.id), title: clean(e.name) || energy(e.kcal), sub: format.time(e.time), trailing: energy(e.kcal) };
-    if (e.plugin === SELF) item.actions = [{ id: "remove", label: t("remove") }];
+    if (e.plugin === plugin.id) item.actions = [{ id: "remove", label: t("remove") }];
     return item;
   }) });
   const row = (r) => ({ id: r.id, title: clean(r.name) || energy(r.kcal), sub: amountOf(r), trailing: energy(r.kcal), actions: [{ id: "forget", label: t("forget") }] });
@@ -217,7 +214,7 @@ async function lookup(code) {
   if (fresh) return cached;
   let res;
   try {
-    res = await fetch(OFF + code + ".json?fields=product_name,brands,nutriments,serving_quantity,serving_quantity_unit", { headers: { "User-Agent": AGENT } });
+    res = await fetch(OFF + code + ".json?fields=product_name,brands,nutriments,serving_quantity,serving_quantity_unit", { headers: { "User-Agent": agent() } });
     if (res.status !== 404 && !res.ok) throw new Error("HTTP " + res.status);
   } catch (e) {
     if (cached) return cached;
@@ -304,18 +301,17 @@ on("ui:item", (e) => serial(async () => {
   return render();
 }));
 
-// No event comes when the plugin starts: a connection, a read, a unit or zone change or the 15-minute timer draws the page.
-on("WATCH_VALUES_CHANGED", () => serial(render));
-on("WATCH_CONNECTION_CHANGED", () => serial(render));
-on("UNITS_CHANGED", () => serial(render));
-on("TIMEZONE_CHANGED", () => serial(render));
-every(15, () => serial(render));
+for (const k of ["PLUGIN_STARTED", "SETTINGS_CHANGED", "WATCH_VALUES_CHANGED", "WATCH_CONNECTION_CHANGED", "UNITS_CHANGED", "TIMEZONE_CHANGED"]) on(k, () => serial(render));
+// A new day starts at 0 eaten.
+at("00:01", () => serial(render));
 
+// Once a day for all instances (several watches): the day is marked in the shared store.
 at("20:00", () => serial(async () => {
-  if (!settings.reminder) return render();
   const today = dayOf(Date.now());
+  if (!settings.reminder || storage.shared.get("reminded") === today) return render();
   let list;
   try { list = await history("food", { from: today, to: today }); } catch (e) { log("Calories: reminder skipped, food not read: " + why(e)); return render(); }
+  storage.shared.set("reminded", today);
   if (!list.length) { phone.notify(t("reminder_title"), t("reminder_text")); log("Calories: reminder sent, nothing entered today"); }
   return render();
 }));

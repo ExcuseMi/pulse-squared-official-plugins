@@ -49,7 +49,7 @@ const noon = () => local(DAY + "T13:00:00");
 function plugin(opts = {}) {
   const unit = opts.unit ?? "kcal";
   const now = opts.now ?? noon();
-  const h = { now, store: opts.store ?? {}, timers: [], handlers: {}, food: opts.food ?? [], days: opts.days ?? [],
+  const h = { now, store: opts.store ?? {}, shared: opts.shared ?? {}, timers: [], handlers: {}, food: opts.food ?? [], days: opts.days ?? [],
     shown: [], logs: [], notified: [], fetched: [], answer: opts.answer, refuse: opts.refuse ?? {} };
   class FakeDate extends Date {
     constructor(...a) { if (a.length) super(...a); else super(h.now); }
@@ -58,23 +58,27 @@ function plugin(opts = {}) {
   let next = 1;
   const values = opts.values ?? (opts.burned === undefined ? {} : { "health.kcal_today": opts.burned, "health.recorded_at": isoLocal(now - 600000) });
   const blank = (s) => typeof s !== "string" || !s.trim();
+  const self = opts.pluginId ?? "js:calories";
+  // As JsStorage: an instance's own store, and storage.shared one store of all instances (pass the same opts.shared).
+  const store = (o) => ({
+    get: (k) => (k in o ? JSON.parse(JSON.stringify(o[k])) : undefined),
+    set: (k, v) => { o[k] = JSON.parse(JSON.stringify(v)); },
+    remove: (k) => { delete o[k]; },
+    keys: () => Object.keys(o),
+  });
   const ctx = {
     Date: FakeDate,
     settings: { ...DEFAULTS, ...(opts.settings || {}) },
     locale: { units: { energy: unit } },
-    storage: {
-      get: (k) => (k in h.store ? JSON.parse(JSON.stringify(h.store[k])) : undefined),
-      set: (k, v) => { h.store[k] = JSON.parse(JSON.stringify(v)); },
-      remove: (k) => { delete h.store[k]; },
-      keys: () => Object.keys(h.store),
-    },
+    storage: { ...store(h.store), shared: store(h.shared) },
+    plugin: Object.freeze({ id: self, version: /^version: (.+)$/m.exec(MANIFEST)[1], watch: opts.watch ?? null }),
     t: (k, args) => String(EN[k] ?? k).replace(/\{(\w+)\}/g, (_, a) => String(args?.[a])),
     format: {
       time: (ms) => isoLocal(ms).slice(11, 16), number: (n) => String(n),
       energy: (k) => (unit === "kj" ? Math.round(k * 4.184) + " kJ" : k + " kcal"),
     },
     log: (s) => h.logs.push(s),
-    context: () => ({ watches: [{ id: "w1", name: "Watch", connected: true, values }] }),
+    context: () => ({ watches: opts.watches ?? [{ id: "w1", name: "Watch", connected: true, values }] }),
     history: async (kind, r) => {
       await null;
       if (h.refuse.history) throw new Error("history: refused");
@@ -88,12 +92,12 @@ function plugin(opts = {}) {
         if (h.refuse.add) throw new Error("food: refused");
         if (e.name !== undefined && (blank(e.name) || e.name.length > 100)) throw new Error("food: a name of 1 to 100 characters");
         if (!(e.kcal >= 0 && e.kcal <= 20000)) throw new Error("food: kcal 0 to 20000");
-        const id = "f" + next++; h.food.push({ id, plugin: "js:calories", ...e }); return id;
+        const id = "f" + next++; h.food.push({ id, plugin: self, ...e }); return id;
       },
       remove: async (id) => {
         await null;
         const e = h.food.find((x) => x.id === id);
-        if (h.refuse.remove || !e || e.plugin !== "js:calories") throw new Error("food: no food entry " + id + " of this plugin");
+        if (h.refuse.remove || !e || e.plugin !== self) throw new Error("food: no food entry " + id + " of this plugin");
         h.food = h.food.filter((x) => x.id !== id);
       },
     },
@@ -120,8 +124,9 @@ function plugin(opts = {}) {
   };
   vm.createContext(ctx);
   vm.runInContext(code, ctx);
+  h.ctx = ctx;
   h.fire = (k, e) => h.handlers[k](e || {});
-  h.render = () => h.timers.find((x) => x.m === 15).fn();
+  h.render = () => h.fire("PLUGIN_STARTED");
   h.last = () => h.shown[h.shown.length - 1].blocks;
   h.block = (id) => h.last().find((b) => b.id === id || b.type === id);
   h.note = () => h.last().filter((b) => b.type === "note").map((b) => b.text);
@@ -192,16 +197,60 @@ zoned("goal from burned in the morning: breakfast is not over", async () => {
   assert.equal(late.block("meter").max, 2600, "burned so far once it is above the average");
 });
 
-zoned("burned falls back to today's day record", async () => {
+// 0.4.28: a missing health.kcal_today is "not read yet" (never 0, never another record).
+zoned("no kcal_today: burned not read yet, also with a day record of today", async () => {
   const h = plugin({ days: [{ date: DAY, kcal: 1500 }] });
   await h.render();
-  assert.match(h.block("value").sub, /burned 1500 kcal/);
+  assert.equal(h.block("value").sub, "Eaten 0 kcal · burned not read yet");
+  assert.equal(h.block("chart").series[1].points[29].y, null);
+});
+
+// 0.4.28: several watches at once, burned is this instance's watch's (plugin.watch), not the connected one's.
+zoned("burned of this instance's watch", async () => {
+  const watches = [{ id: "w1", connected: true, values: { "health.kcal_today": 900 } }, { id: "w2", connected: false, values: { "health.kcal_today": 1700 } }];
+  const h = plugin({ watches, watch: { id: "w2", address: null, name: "Second", model: "DW-H5600" } });
+  await h.render();
+  assert.match(h.block("value").sub, /burned 1700 kcal/);
+});
+
+// 0.4.28: the page draws when the plugin starts and when a setting changes, without a timer.
+zoned("drawn on start and on a changed setting; no 15-minute timer", async () => {
+  const h = plugin({ settings: { goal: 1800 } });
+  await h.fire("PLUGIN_STARTED");
+  assert.equal(h.block("meter").max, 1800);
+  h.ctx.settings.goal = 2500;
+  await h.fire("SETTINGS_CHANGED", { fields: { key: "goal" } });
+  assert.equal(h.shown.length, 2);
+  assert.equal(h.block("meter").max, 2500);
+  assert.ok(!h.timers.some((x) => x.m), "no every()");
+});
+
+// 0.4.28: own entries by plugin.id, so a renamed or packed copy removes its own.
+zoned("Remove on entries of plugin.id", async () => {
+  const h = plugin({ pluginId: "js:mine__calories", food: [{ id: "a", plugin: "js:calories", time: noon(), kcal: 100 }, { id: "b", plugin: "js:mine__calories", time: noon(), kcal: 200 }] });
+  await h.render();
+  const items = h.block("today").items;
+  assert.equal(items.find((i) => i.id === "b").actions[0].id, "remove");
+  assert.equal(items.find((i) => i.id === "a").actions, undefined);
+});
+
+// 0.4.28: two watches, two instances: one reminder at 20:00 (the day marked in storage.shared).
+zoned("reminder once with two instances", async () => {
+  const now = local(DAY + "T20:00:00"), shared = {}, food = [];
+  const a = plugin({ now, shared, food, settings: { reminder: true }, watch: { id: "w1", address: null, name: "A", model: "DW-H5600" } });
+  const b = plugin({ now, shared, food, settings: { reminder: true }, watch: { id: "w2", address: null, name: "B", model: "GBX-100" } });
+  for (const h of [a, b]) await h.timers.find((x) => x.time === "20:00").fn();
+  assert.equal(a.notified.length + b.notified.length, 1);
+  a.now = b.now = local("2026-03-11T20:00:00");
+  for (const h of [b, a]) await h.timers.find((x) => x.time === "20:00").fn();
+  assert.equal(a.notified.length + b.notified.length, 2, "again the next day");
 });
 
 // B1
 zoned("after midnight yesterday's last read is not today's burned", async () => {
   const now = local("2026-06-11T00:20:00");
-  const h = plugin({ now, values: { "health.kcal_today": 2600, "health.recorded_at": "2026-06-10T21:50:00" }, settings: { goal_mode: "g_burned" } });
+  // As the app (0.4.28): after midnight today's values are left out until a read of today; recorded_at stays.
+  const h = plugin({ now, values: { "health.recorded_at": "2026-06-10T21:50:00" }, settings: { goal_mode: "g_burned" } });
   await h.render();
   assert.equal(h.block("value").sub, "Eaten 0 kcal · burned not read yet");
   assert.equal(h.block("meter").label, "Eaten of 2000 kcal");
@@ -274,7 +323,7 @@ zoned("barcode: the product at Open Food Facts, a portion adds its grams; cached
   const h = plugin({ answer: { status: 200, body: PRODUCT } });
   await h.fire("ui:scan", { id: "barcode", value: "8712345678906", format: "ean13" });
   assert.match(h.fetched[0].url, /^https:\/\/world\.openfoodfacts\.org\/api\/v2\/product\/8712345678906\.json/);
-  assert.match(h.fetched[0].agent, /^PulseSquared-calories\/0\.1\.1 \(https:/);
+  assert.match(h.fetched[0].agent, /^PulseSquared-calories\/0\.1\.2 \(https:/);
   assert.equal(h.last().find((b) => b.type === "text").text, "Oat biscuits, Brand A: 450 kcal per 100 g");
   assert.deepEqual([...h.block("portion").options.map((o) => o.label)], ["1 portion (25 g)", "100 g"]);
   await h.fire("ui:choice", { id: "portion", value: "serving" });

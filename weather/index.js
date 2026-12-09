@@ -1,11 +1,9 @@
-// Weather from Open-Meteo (free, no account): conditions for When rules, the trigger "Rain starts soon", and
-// two kinds of messages: Rain ahead (the morning check, rain soon, leaving home or an area) and Pollen and
-// air quality (once a day each). A port of the app's built-in weather; the README lists where it differs.
-// Every 15 minutes (and when the watch connects): the forecast at most hourly (sooner after a move over 5 km, never
-// twice within 10 minutes), the 15-minute rain steps once per quarter, then the conditions and the messages.
-// Only the phone's coarse location is used, rounded to 0.05 degree (about 5 km), and never logged.
-// Storage: "w" the kept forecast, "tried" the last ask, "rain" the rain steps, "backoff" the end of a rate limit,
-// "state" what was told, "run" the schedule, "facts" the last values (for the trigger), "held" what the app was given.
+// Weather from Open-Meteo (no account): conditions, the trigger "Rain starts soon", Rain ahead and Pollen and air
+// quality messages. A port of the app's built-in weather; the README lists where it differs. A run (every 15 min, on
+// start, a changed setting, the watch connecting): the forecast at most hourly (sooner after a move over 5 km, never
+// twice in 10 min), the rain steps once per quarter. Only the phone's coarse location (0.05 degree), never logged.
+// storage.shared (all watches, so one fetch): "w" the forecast, "tried", "rain" the rain steps, "backoff". storage (per
+// watch): "state" what was told, "run" the schedule, "facts" the last values, "held" what the app was given.
 
 const FORECAST = "https://api.open-meteo.com/v1/forecast";
 const AIR = "https://air-quality-api.open-meteo.com/v1/air-quality";
@@ -190,8 +188,7 @@ function merge(w, rain) {
   return Object.assign({}, w, { quarters: w.quarters.filter((q) => q.t < first).concat(rain.quarters, w.quarters.filter((q) => q.t > last)) });
 }
 
-// Runs are every 15 minutes from the plugin's start, not on the hour: a fact for this hour stays 20 min past its end,
-// so the next run gives the new hour's value before the old one runs out (up to one run on the last hour's value).
+// Runs are not on the hour: a fact for this hour stays 20 min past its end, so the next run renews it in time.
 function outlast(facts) {
   const out = {};
   for (const id of Object.keys(facts)) out[id] = facts[id] && { value: facts[id].value, until: facts[id].until + MARGIN };
@@ -384,7 +381,8 @@ function morningDue(morningMin, run, now, off) {
 
 // ---- Loading: the kept forecast, asked again when an hour old or after a move ----
 
-function get(key, fallback) { const v = storage.get(key); return v === undefined || v === null ? fallback : v; }
+function get(key, fallback, st = storage) { const v = st.get(key); return v === undefined || v === null ? fallback : v; }
+function shared(key) { return get(key, null, storage.shared); }
 function problem(text, rate) { const e = new Error(text); e.rate = !!rate; return e; }
 
 // Never logs or keeps the address: it holds the place.
@@ -393,17 +391,17 @@ async function getText(url) {
   try { r = await fetch(url); } catch (e) { throw problem("no answer"); }
   if (r.status === 429) {
     const after = Number(r.headers && r.headers["retry-after"]);
-    storage.set("backoff", Date.now() + (after > 0 ? Math.min(after * 1000, 6 * HOUR) : RATE_WAIT));
+    storage.shared.set("backoff", Date.now() + (after > 0 ? Math.min(after * 1000, 6 * HOUR) : RATE_WAIT));
     throw problem("rate limited", true);
   }
   if (!r.ok) throw problem("HTTP " + r.status);
   try { return await r.text(); } catch (e) { throw problem("no answer"); }
 }
 
-function limited(now) { const b = get("backoff", null); return b != null && now < b; }
+function limited(now) { const b = shared("backoff"); return b != null && now < b; }
 
 async function load(point, now) {
-  const kept = get("w", null);
+  const kept = shared("w");
   if (!point) return { w: kept, kind: "no_location" };
   const moved = kept ? km(kept, point) : null;
   const age = kept ? now - kept.at : null;
@@ -411,10 +409,10 @@ async function load(point, now) {
     : !(age >= 0 && age < REFRESH) ? "kept data " + Math.trunc(age / MIN) + " min old" : null;
   const usable = kept && (moved ?? 0) <= FAR_KM ? kept : null;
   if (!reason) return { w: kept, kind: "cache", moved };
-  const tried = get("tried", null);
+  const tried = shared("tried");
   if (tried != null && now - tried >= 0 && now - tried < SPACING) return { w: usable, kind: "spaced", reason };
   if (limited(now)) return { w: usable, kind: "rate_limited", reason };
-  storage.set("tried", now);
+  storage.shared.set("tried", now);
   try {
     const f = parseForecast(await getText(forecastUrl(point)));
     if (!f) throw problem("unexpected answer");
@@ -422,7 +420,7 @@ async function load(point, now) {
     try { air = parseAir(await getText(airUrl(point))); } catch (e) { air = null; }
     if (!air && kept && kept.air && kept.air.length && moved !== null && moved <= MOVE_KM) air = kept.air;
     const w = { lat: point.lat, lon: point.lon, at: now, off: f.off, hours: f.hours, quarters: f.quarters, air: air || [] };
-    storage.set("w", w);
+    storage.shared.set("w", w);
     return { w, kind: "fetched", reason };
   } catch (e) {
     return { w: usable, kind: e.rate ? "rate_limited" : "failed", reason, problem: e.message };
@@ -443,7 +441,7 @@ function loadLine(l, now) {
 }
 
 async function rainCheck(point, mainAt, now) {
-  const kept = get("rain", null);
+  const kept = shared("rain");
   const here = kept && (!point || km(kept, point) <= MOVE_KM) ? kept : null;
   if (!due(latest(here && here.at, mainAt), now)) return { kind: "kept", data: here };
   if (!point) return { kind: "no_location", data: here };
@@ -452,7 +450,7 @@ async function rainCheck(point, mainAt, now) {
     const qs = parseQuarters(obj(await getText(rainUrl(point))));
     if (!qs) throw problem("unexpected answer");
     const data = { lat: point.lat, lon: point.lon, at: now, quarters: qs };
-    storage.set("rain", data);
+    storage.shared.set("rain", data);
     return { kind: "fetched", data };
   } catch (e) {
     return { kind: e.rate ? "rate_limited" : "failed", data: here, problem: e.message };
@@ -475,8 +473,7 @@ function send(messages) {
   }
 }
 
-// "facts" the values of the last run (the trigger and the log), "held" what the app has: [value, until] by id. The
-// first run after a start sets every one: the app may have dropped them (turned off and on).
+// "held": [value, until] by id. The first run after a start sets every one (the app may have dropped them).
 let toSet = {};
 let flushing = false, started = false;
 
@@ -554,10 +551,10 @@ async function tick(why) {
   const l = await load(point, now);
   log(loadLine(l, now));
   // The forecast just failed, was spaced or asked to wait: no second request to the same service this run.
-  const r = l.kind === "failed" || l.kind === "rate_limited" || l.kind === "spaced" ? { kind: "skipped", data: get("rain", null) } : await rainCheck(point, (get("w", null) || {}).at ?? null, now);
+  const r = l.kind === "failed" || l.kind === "rate_limited" || l.kind === "spaced" ? { kind: "skipped", data: shared("rain") } : await rainCheck(point, (shared("w") || {}).at ?? null, now);
   if (r.kind === "failed") log("rain check failed: " + r.problem);
   else if (r.kind === "fetched") log("rain check: " + r.data.quarters.length + " quarters");
-  const w = merge(l.w, r.data || get("rain", null));
+  const w = merge(l.w, r.data || shared("rain"));
   const asked = w ? latest(r.data && km(r.data, w) <= MOVE_KM ? r.data.at : null, w.at) : null;
   const holdUntil = asked != null && validUntil(asked) > now ? validUntil(asked) : null;
   const facts = hold(outlast(factSet(w, now)), holdUntil);
@@ -609,7 +606,7 @@ async function leaving(why, reason) {
   if (!(state.left != null && now - state.left >= 0 && now - state.left < LEAVE_GAP)) {
     const l = await load(location(), now);
     log(loadLine(l, now));
-    w = merge(l.w, get("rain", null));
+    w = merge(l.w, shared("rain"));
   }
   const s = leavingStep(w, now, state, why, reason, offOf(w, now));
   log(s.note);
@@ -626,6 +623,8 @@ function serial(fn) {
 }
 
 every(15, () => serial(() => tick("timer")));
+on("PLUGIN_STARTED", () => serial(() => tick("start")));
+on("SETTINGS_CHANGED", () => serial(() => tick("settings")));
 on("WATCH_CONNECTION_CHANGED", (e) => { if (e && e.fields && e.fields.connected === false) return; return serial(() => tick("watch connected")); });
 on("HOME_LEFT", () => serial(() => leaving("left home", t("reason_left_home"))));
 on("AREA_LEFT", () => serial(() => leaving("left an area", t("reason_left_area"))));

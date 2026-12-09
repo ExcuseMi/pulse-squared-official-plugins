@@ -9,6 +9,7 @@ import vm from "node:vm";
 
 const dir = new URL("../weather/", import.meta.url);
 const code = fs.readFileSync(new URL("index.js", dir), "utf8");
+const MANIFEST = fs.readFileSync(new URL("manifest.yaml", dir), "utf8");
 const FORECAST = fs.readFileSync(new URL("fixtures/forecast.json", import.meta.url), "utf8");
 const AIR = fs.readFileSync(new URL("fixtures/air.json", import.meta.url), "utf8");
 
@@ -40,10 +41,16 @@ function clock(ms, h12) {
   return h12 ? ((h % 12) || 12) + ":" + m + (h < 12 ? " AM" : " PM") : String(h).padStart(2, "0") + ":" + m;
 }
 
+const store = (o) => ({
+  get: (k) => (k in o ? JSON.parse(JSON.stringify(o[k])) : undefined),
+  set: (k, v) => { o[k] = JSON.parse(JSON.stringify(v)); },
+  remove: (k) => { delete o[k]; }, keys: () => Object.keys(o),
+});
+
 function plugin(opts = {}) {
   const lang = opts.dutch ? NL : EN;
   const h = {
-    now: opts.now ?? at(9), store: opts.store ?? {}, timers: [], handlers: {}, sent: [], logs: [], requests: [],
+    now: opts.now ?? at(9), store: opts.store ?? {}, shared: opts.shared ?? {}, timers: [], handlers: {}, sent: [], logs: [], requests: [],
     conditions: {}, condSets: [], delays: [], fired: [], shown: [], location: opts.location === undefined ? HERE : opts.location,
     route: opts.route ?? ((url) => ok(url.includes("air-quality") ? AIR : FORECAST)), off: opts.off ?? {},
   };
@@ -54,11 +61,9 @@ function plugin(opts = {}) {
   const ctx = {
     Date: FakeDate,
     settings: { morning: "08:00", say_dry: false, how_early: "60 min", ...(opts.settings || {}) },
-    storage: {
-      get: (k) => (k in h.store ? JSON.parse(JSON.stringify(h.store[k])) : undefined),
-      set: (k, v) => { h.store[k] = JSON.parse(JSON.stringify(v)); },
-      remove: (k) => { delete h.store[k]; }, keys: () => Object.keys(h.store),
-    },
+    // As JsStorage: the instance's own store and storage.shared, one of all instances (pass the same opts.shared).
+    storage: { ...store(h.store), shared: store(h.shared) },
+    plugin: Object.freeze({ id: "js:weather", version: /^version: (.+)$/m.exec(MANIFEST)[1], watch: opts.watch ?? null }),
     t: (k, args) => String(lang[k] ?? k).replace(/\{(\w+)\}/g, (_, a) => String(args?.[a])),
     format: { time: (ms) => clock(ms, opts.h12), temperature: (c, d) => c.toFixed(d ?? 1) + " °C" },
     log: (s) => h.logs.push(s),
@@ -417,7 +422,43 @@ test("registers a 15 minute timer and its events", () => {
   const h = plugin();
   assert.equal(h.timers.length, 1);
   assert.equal(h.timers[0].m, 15);
-  assert.deepEqual(Object.keys(h.handlers).sort(), ["AREA_LEFT", "HOME_LEFT", "WATCH_CONNECTION_CHANGED"]);
+  assert.deepEqual(Object.keys(h.handlers).sort(), ["AREA_LEFT", "HOME_LEFT", "PLUGIN_STARTED", "SETTINGS_CHANGED", "WATCH_CONNECTION_CHANGED"]);
+  assert.match(MANIFEST, /^spi: 0\.4\.28$/m);
+});
+
+// 0.4.28: fetched and drawn when the plugin starts; a changed setting runs at once.
+test("PLUGIN_STARTED fetches and draws; SETTINGS_CHANGED runs again from the kept forecast", async () => {
+  const h = plugin({ now: at(9, 20), settings: { morning: "06:00" } });
+  await h.event("PLUGIN_STARTED");
+  assert.equal(h.requests.length, 2);
+  assert.equal(h.shown.length, 1);
+  h.later(1);
+  await h.event("SETTINGS_CHANGED", { fields: { key: "how_early" } });
+  assert.equal(h.shown.length, 2);
+  assert.equal(h.requests.length, 2, "nothing asked again within the hour");
+});
+
+// 0.4.28: two watches, two instances: one forecast for both (storage.shared), rain notices per watch.
+test("two instances share the forecast and its backoff; each tells its own watch", async () => {
+  const shared = {};
+  const route = (url) => ok(url.includes("air-quality") ? AIR : FORECAST);
+  const a = plugin({ now: at(9, 20), shared, route, settings: { morning: "06:00" }, watch: { id: "w1", address: null, name: "A", model: "DW-H5600" } });
+  const b = plugin({ now: at(9, 20), shared, route, settings: { morning: "06:00" }, watch: { id: "w2", address: null, name: "B", model: "GBX-100" } });
+  await a.event("PLUGIN_STARTED");
+  await b.event("PLUGIN_STARTED");
+  assert.equal(a.requests.length, 2);
+  assert.equal(b.requests.length, 0, "the second instance uses the first one's forecast");
+  assert.equal(b.condSets.length, 15);
+  assert.ok("w" in shared && "tried" in shared);
+  assert.ok(!("w" in a.store) && !("w" in b.store));
+  assert.ok("run" in a.store && "run" in b.store, "the schedule and what was told stay per watch");
+  // A rate limit seen by one makes the other wait too.
+  const c = plugin({ now: at(11), shared, route: () => ok("", 429), watch: { id: "w1", address: null, name: "A", model: "DW-H5600" } });
+  const d = plugin({ now: at(11, 15), shared, watch: { id: "w2", address: null, name: "B", model: "GBX-100" } });
+  await c.tick();
+  await d.tick();
+  assert.equal(d.requests.length, 0);
+  assert.ok(d.logs.some((l) => /rate limit/.test(l)), d.logs.join("\n"));
 });
 
 test("a tick fetches forecast and air, sets every condition with its validity, shows the page", async () => {
@@ -456,9 +497,9 @@ test("the cache serves within the hour; the rain check asks once per quarter", a
 
 test("trigger rain_soon fires once when rain within 15 min turns yes (How early 15)", async () => {
   const h = plugin({ now: at(13, 20), settings: { how_early: "15 min" } });
-  h.store.w = weather(at(13, 10));
-  h.store.tried = at(13, 10);
-  h.store.rain = { lat: 45, lon: 10, at: at(13, 15), quarters: [] };
+  h.shared.w = weather(at(13, 10));
+  h.shared.tried = at(13, 10);
+  h.shared.rain = { lat: 45, lon: 10, at: at(13, 15), quarters: [] };
   await h.tick();
   assert.equal(h.conditions.rain_within_15.value, false);
   assert.equal(h.fired.length, 0);
@@ -474,9 +515,9 @@ test("trigger rain_soon fires once when rain within 15 min turns yes (How early 
 
 test("How early 30: the trigger follows rain within 30 min, the tick tells Rain in 25 min", async () => {
   const h = plugin({ now: at(13, 20), settings: { how_early: "30 min" } });
-  h.store.w = weather(at(13, 10));
-  h.store.tried = at(13, 10);
-  h.store.rain = { lat: 45, lon: 10, at: at(13, 15), quarters: [] };
+  h.shared.w = weather(at(13, 10));
+  h.shared.tried = at(13, 10);
+  h.shared.rain = { lat: 45, lon: 10, at: at(13, 15), quarters: [] };
   await h.tick();
   assert.equal(h.conditions.rain_within_15.value, false);
   assert.equal(h.conditions.rain_within_30.value, true);
@@ -492,9 +533,9 @@ test("How early defaults to 60 min: Rain ahead up to an hour before, the trigger
   assert.match(m, /key: how_early\n    type: choice\n[^]*?default: "60 min"\n    options: \["15 min", "30 min", "60 min"\]/);
   assert.match(m, /default: "08:00"\n    options: \["06:00", [^\]]*"08:00"[^\]]*"10:00"\]/);
   const h = plugin({ now: at(13, 20), settings: { how_early: undefined } });
-  h.store.w = weather(at(13, 10));
-  h.store.tried = at(13, 10);
-  h.store.rain = { lat: 45, lon: 10, at: at(13, 15), quarters: [] };
+  h.shared.w = weather(at(13, 10));
+  h.shared.tried = at(13, 10);
+  h.shared.rain = { lat: 45, lon: 10, at: at(13, 15), quarters: [] };
   await h.tick();
   assert.equal(h.conditions.rain_within_15.value, false);
   assert.deepEqual(h.fired.map((f) => f.id), ["rain_soon"]);
@@ -571,8 +612,8 @@ test("service down: HTTP 503 keeps nothing, says not known, waits 10 minutes, lo
 
 test("service down with kept data: the kept forecast is used while it is fresh", async () => {
   const h = plugin({ now: at(10, 5) });
-  h.store.w = weather(at(9));
-  h.store.tried = at(9);
+  h.shared.w = weather(at(9));
+  h.shared.tried = at(9);
   h.route = () => { throw new Error("connect failed to https://api.open-meteo.com/v1/forecast?latitude=45&longitude=10"); };
   await h.tick();
   assert.ok(h.logs.some((l) => l === "forecast failed: no answer (kept data 65 min old), using kept data 65 min old"));
@@ -593,23 +634,23 @@ test("bad JSON: an answer that is not Open-Meteo's is a failure, nothing kept", 
     const h = plugin({ now: at(9, 20), route: () => ok(body) });
     await h.tick();
     assert.ok(h.logs.some((l) => l.startsWith("forecast failed: unexpected answer")), body);
-    assert.equal(h.store.w, undefined);
+    assert.equal(h.shared.w, undefined);
     assert.ok(Object.values(h.conditions).every((c) => c.value === null));
   }
 });
 
 test("bad JSON from air quality only: the forecast stays, air from before for the same place", async () => {
   const h = plugin({ now: at(9, 20) });
-  h.store.w = weather(at(8));
+  h.shared.w = weather(at(8));
   h.route = (url) => ok(url.includes("air-quality") ? "garbage" : FORECAST);
   await h.tick();
-  assert.equal(h.store.w.at, at(9, 20));
-  assert.equal(h.store.w.air.length, 48);
+  assert.equal(h.shared.w.at, at(9, 20));
+  assert.equal(h.shared.w.air.length, 48);
   const away = plugin({ now: at(9, 20), location: FAR });
-  away.store.w = weather(at(8));
+  away.shared.w = weather(at(8));
   away.route = h.route;
   await away.tick();
-  assert.equal(away.store.w.air.length, 0);
+  assert.equal(away.shared.w.air.length, 0);
   assert.ok(away.logs.some((l) => l.endsWith("no air quality")));
   assert.equal(away.conditions.pollen_high.value, null);
 });
@@ -626,7 +667,7 @@ test("no location: nothing asked, conditions unknown, the page says why", async 
   assert.ok(h.logs.includes("left home: no forecast"));
   // With a kept forecast it is used.
   const k = plugin({ now: at(9, 20), location: null });
-  k.store.w = weather(at(9));
+  k.shared.w = weather(at(9));
   await k.tick();
   assert.equal(k.requests.length, 0);
   assert.equal(k.conditions.colder_than_10.value, true);
@@ -636,7 +677,7 @@ test("rate limit: 429 waits its Retry-After (or an hour) before asking again", a
   const h = plugin({ now: at(9, 20), route: () => ok("{\"reason\":\"Too many requests\"}", 429, { "retry-after": "1800" }) });
   await h.tick();
   assert.equal(h.requests.length, 1);
-  assert.equal(h.store.backoff, at(9, 50));
+  assert.equal(h.shared.backoff, at(9, 50));
   assert.ok(h.logs.some((l) => l.startsWith("Open-Meteo rate limit, waiting")));
   assert.ok(h.shown[0].some((b) => b.type === "note" && b.text === EN.ui_rate_limited));
   h.later(15);
@@ -648,7 +689,7 @@ test("rate limit: 429 waits its Retry-After (or an hour) before asking again", a
   assert.equal(h.requests.length, 3);
   const plain = plugin({ now: at(9, 20), route: () => ok("", 429) });
   await plain.tick();
-  assert.equal(plain.store.backoff, at(10, 20));
+  assert.equal(plain.shared.backoff, at(10, 20));
 });
 
 test("the rain check failing keeps the forecast's steps", async () => {
@@ -681,7 +722,7 @@ test("only changed conditions are set again; the first run after a start sets ev
   h.later(15); // 09:40: the rain facts (held to 09:50) are extended, the hourly ones end at 10:00 anyway
   await h.tick();
   assert.deepEqual(h.condSets.slice(15), ["rain_within_15", "rain_within_30", "rain_within_60"]);
-  const again = plugin({ now: at(9, 45), store: h.store, settings: { morning: "06:00" } });
+  const again = plugin({ now: at(9, 45), store: h.store, shared: h.shared, settings: { morning: "06:00" } });
   await again.tick();
   assert.equal(again.condSets.length, 15);
 });

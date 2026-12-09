@@ -46,9 +46,15 @@ function manifestDefaults() {
 }
 const DEFAULTS = manifestDefaults();
 
+const store = (o) => ({
+  get: (k) => (k in o ? JSON.parse(JSON.stringify(o[k])) : undefined),
+  set: (k, v) => { o[k] = JSON.parse(JSON.stringify(v)); },
+  remove: (k) => { delete o[k]; }, keys: () => Object.keys(o),
+});
+
 function plugin(opts = {}) {
   const lang = opts.dutch ? NL : EN;
-  const h = { now: opts.now ?? Date.parse("2026-04-15T12:00:00Z"), store: opts.store ?? {}, timers: [], handlers: {}, sent: [], logs: [],
+  const h = { now: opts.now ?? Date.parse("2026-04-15T12:00:00Z"), store: opts.store ?? {}, shared: opts.shared ?? {}, timers: [], handlers: {}, sent: [], logs: [],
     conditions: {}, condSets: [], delays: [], shown: [], location: opts.location === undefined ? MECCA : opts.location, settings: { ...DEFAULTS, ...(opts.settings || {}) },
     connected: opts.connected ?? true, sourceOn: { at_time: true, before: true, ...(opts.sourceOn || {}) } };
   class FakeDate extends Date {
@@ -58,18 +64,16 @@ function plugin(opts = {}) {
   const ctx = {
     Date: FakeDate,
     settings: h.settings,
-    storage: {
-      get: (k) => (k in h.store ? JSON.parse(JSON.stringify(h.store[k])) : undefined),
-      set: (k, v) => { h.store[k] = JSON.parse(JSON.stringify(v)); },
-      remove: (k) => { delete h.store[k]; }, keys: () => Object.keys(h.store),
-    },
+    // As JsStorage: the instance's own store and storage.shared, one of all instances (pass the same opts.shared).
+    storage: { ...store(h.store), shared: store(h.shared) },
+    plugin: Object.freeze({ id: "js:prayer_times", version: /^version: (.+)$/m.exec(MANIFEST)[1], watch: opts.watch ?? null }),
     t: (k, args) => String(lang[k] ?? k).replace(/\{(\w+)\}/g, (_, a) => String(args?.[a])),
     // Local time, as the app shows it (the tests set the time zone).
     format: { time: (ms) => { const d = new Date(ms); return pad2(d.getHours()) + ":" + pad2(d.getMinutes()); },
       date: (ms) => { const d = new Date(ms); return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()); }, number: (n) => String(n) },
     log: (s) => h.logs.push(s),
     context: () => ({ watches: [{ id: "w1", name: "Watch", model: "DW-H5600", connected: h.connected,
-      values: h.location ? { "phone.location": h.location } : {}, settings: opts.watchSettings ?? { night_start: "19:00", night_end: "01:00" } }] }),
+      values: h.location ? { "phone.location": h.location } : {}, settings: opts.watchSettings ?? { night_start: "19:00", night_end: "01:00" } }, ...(opts.more || [])] }),
     watch: { notify: (title, message, o) => h.sent.push({ title, message, ...o }) },
     conditions: { set: (id, v, o) => { if (opts.refuseConditions) throw new Error("refused"); h.conditions[id] = { value: v, ...(o || {}) }; h.condSets.push(id); } },
     sources: { setup: (id) => (id in h.sourceOn ? { on: h.sourceOn[id], remindOn: "watch", wait: 15, fields: {}, isDefault: true } : null), skipped: () => {} },
@@ -532,7 +536,7 @@ test("texts: EN and NL have the same keys, no em dash, none of the words the app
     assert.ok(!/provider|source|fact|automation|bron|feit|automatisering/i.test(v), k + ": " + v);
   }
   assert.match(MANIFEST, /^beta: true$/m);
-  assert.match(MANIFEST, /^version: 0\.1\.2$/m);
+  assert.match(MANIFEST, /^version: 0\.1\.3$/m);
 });
 
 test("a run with the full plan stays well under the app's 200 ms", () => {
@@ -586,19 +590,35 @@ test("date line: every moment lands on its own local date (Apia, Kiritimati, Ton
   });
 });
 
-test("runs on what the app fires: the page shows when the watch connects, a changed tradition at the next values", () => {
+// 0.4.28: PLUGIN_STARTED and SETTINGS_CHANGED, no permission needed.
+test("runs on what the app fires: the page shows when the plugin starts, a changed tradition at once", () => {
   const h = plugin({ now: MOMENT.asr - 60 * MIN });
   assert.equal(h.shown.length, 0, "nothing at load (ui.show is refused at the top level)");
   assert.match(MANIFEST, /^  events: \[WATCH_CONNECTION_CHANGED, WATCH_VALUES_CHANGED\]$/m);
-  h.event("WATCH_CONNECTION_CHANGED", { fields: { connected: true } });
+  h.event("PLUGIN_STARTED");
   assert.equal(h.shown.length, 1);
   h.settings.tradition = "o_judaism";
   h.now += MIN;
-  h.event("WATCH_VALUES_CHANGED", {});
+  h.event("SETTINGS_CHANGED", { fields: { key: "tradition" } });
   assert.ok(h.blocks().some((b) => b.id === "on.havdalah"), "the new tradition's switches");
+  h.event("WATCH_CONNECTION_CHANGED", { fields: { connected: true } });
+  assert.equal(h.shown.length, 3);
   const n = h.shown.length;
   h.event("WATCH_CONNECTION_CHANGED", { fields: { connected: false } });
   assert.equal(h.shown.length, n, "a disconnect does not run");
+});
+
+// 0.4.28: several watches at once, an instance sends to its own watch: its connection and its night count.
+test("this instance's watch (plugin.watch): its connection decides, not another watch's", () => {
+  const w2 = { id: "w2", name: "Second", model: "GBX-100", connected: false, values: {}, settings: { night_start: "19:00", night_end: "01:00" } };
+  const h = plugin({ now: MOMENT.asr - 60 * MIN, more: [w2], watch: { id: "w2", address: null, name: "Second", model: "GBX-100" } });
+  h.tick();
+  h.tick(MOMENT.asr);
+  assert.equal(h.sent.length, 0, "w1 is connected, but this instance's watch is not");
+  assert.ok(h.logs.some((l) => /no watch connected/.test(l)));
+  w2.connected = true;
+  h.tick(MOMENT.asr + 2 * MIN);
+  assert.equal(h.sent.length, 1);
 });
 
 test("watch not connected at the moment: kept, sent when it connects within 20 min, else a missed line", () => {

@@ -13,5 +13,7 @@ not a medical measure.
   night (22:00 to 09:00, and the watch's night window and bedtime to wake-up), asleep, driving or on Do Not Disturb.
 - Morning check: 2 days in a row of low HRV and high resting heart rate give one advice line, on that day only.
 - Late data: on each health read the days 2 to 6 back are scored again when their heart rate or hours changed.
-- First run: the page fills after the first health read or within 15 min of switching on.
+- First run: the page fills when the plugin starts; a changed setting is worked out at once (energy switched on scores
+  the last days again).
+- Several watches at once: each instance uses its own watch's heart rate, body profile and night window.
 - Logs: in the plugin's own log on the phone only, without heart rates or HRV values.

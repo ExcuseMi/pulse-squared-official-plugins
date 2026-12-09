@@ -1,9 +1,9 @@
 # Stress and energy level estimated from heart rate while still, steps and energy per hour, and the night.
 id: stress
 name: Stress
-version: 0.1.1
+version: 0.1.2
 # The plugin interface version it was written for.
-spi: 0.4.27
+spi: 0.4.28
 beta: true
 description: "Stress minutes estimated from your heart rate while you sit still, an energy level from 0 to 100, an optional breathing prompt on the watch and a morning check of your night's HRV and resting heart rate. An estimate, not a medical measure."
 author: ExcuseMi

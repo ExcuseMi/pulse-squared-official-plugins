@@ -9,8 +9,8 @@
 // Morning check: last night's HRV and resting heart rate against the person's own normal range (7 to 30 nights
 // before); 2 days in a row with low HRV and a high resting heart rate give one plain advice line, shown on that day only.
 // Energy level (setting, on): our own 0 to 100 estimate from the night, activity and stress (constants E below).
-// Storage: "d:<date>" one day ({min, hours[24], lv[4], rest, max, at, n (samples), hn (hours), night, energy: {start, end,
-// p: [[minute, value]]}}; min null: nothing to score), "prompt" (a prompt waiting for its result),
+// Storage: "d:<date>" one day ({min, hours[24], lv[4], rest, max, at, n (samples), hn (hours), night, en (energy on),
+// energy: {start, end, p: [[minute, value]]}}; min null: nothing to score), "prompt" (a prompt waiting for its result),
 // "prompts" (the last results), "lastPrompt" (ms), "morning" (the last check).
 
 const BOUNDS = [10, 20, 35]; // % of heart rate reserve where low, medium and high start
@@ -20,7 +20,7 @@ const AFTER_ACTIVE_MIN = 15;
 const SLOT_MAX_MIN = 10; // a sample stands for at most this long
 const KEEP_DAYS = 60;
 const CHART_DAYS = 30;
-const BACKFILL_PER_RUN = 2;
+const BACKFILL_PER_RUN = 2, BACKFILL_SETTINGS = 6; // older days scored a run; more after a changed setting
 const LATE_DAYS = 6; // on a health read, days 2 to 6 back are scored again when their data changed
 const PROMPT_GAP_MS = 2 * 3600000;
 const NIGHT_FROM = 22, NIGHT_TO = 9; // no prompt from 22:00 to 09:00, nor in the watch's own night
@@ -354,17 +354,18 @@ async function readDay(date, rest, max, energy, pre) {
   return r;
 }
 
-function profile() {
+// This instance's watch (several watches at once), else the watch of the last health read, else the connected one.
+let eventWatch = null;
+function ownWatch() {
   try {
     const ws = context().watches || [];
-    const w = ws.find((x) => x.connected) || ws[0];
-    return (w && w.profile) || {};
+    const id = (plugin.watch && plugin.watch.id) || eventWatch;
+    return ws.find((x) => x.id === id) || ws.find((x) => x.connected) || ws[0] || {};
   } catch (e) { return {}; }
 }
+function profile() { return ownWatch().profile || {}; }
 function phone() { try { return context().phone || {}; } catch (e) { return {}; } }
-function watchSettings() {
-  try { const ws = context().watches || []; const w = ws.find((x) => x.connected) || ws[0]; return (w && w.settings) || {}; } catch (e) { return {}; }
-}
+function watchSettings() { return ownWatch().settings || {}; }
 
 function minutesOfDay(hhmm) { const m = /^(\d\d?):(\d\d)/.exec(String(hhmm || "")); return m ? +m[1] * 60 + +m[2] : null; }
 // The night: always 22:00 to 09:00, and also the watch's night window and bedtime to wake-up when it has them.
@@ -417,20 +418,22 @@ async function update(why, nowMs, today) {
   // samples or hours changed. At most BACKFILL_PER_RUN a run, newest first.
   const todo = [today, addDays(today, -1)];
   const pre = {};
+  const energyOn = settings.energy !== false;
   const changed = (d, stored) => stored === undefined || stored.rest !== (restFor(d, days) ?? undefined) ||
-    (stored.night !== undefined && stored.night !== !!nightOn[d]);
+    (stored.night !== undefined && stored.night !== !!nightOn[d]) || (energyOn && stored.en === false);
+  const most = 2 + (why === "settings" ? BACKFILL_SETTINGS : BACKFILL_PER_RUN);
   if (why === "health read") {
     const range = { from: addDays(today, -LATE_DAYS), to: addDays(today, -2) };
     const [hr, hrs] = await Promise.all([history("heart_rate", range), history("hours", range)]);
     for (let i = 2; i <= LATE_DAYS; i++) pre[addDays(today, -i)] = { samples: [], hours: [] };
     for (const s of hr) { const p = pre[String(s.time).slice(0, 10)]; if (p) p.samples.push(s); }
     for (const h of hrs) { const p = pre[String(h.start).slice(0, 10)]; if (p) p.hours.push(h); }
-    for (let i = 2; i <= LATE_DAYS && todo.length < 2 + BACKFILL_PER_RUN; i++) {
+    for (let i = 2; i <= LATE_DAYS && todo.length < most; i++) {
       const d = addDays(today, -i), stored = storage.get("d:" + d), p = pre[d];
       if (changed(d, stored) || stored.n !== p.samples.length || stored.hn !== p.hours.length) todo.push(d);
     }
   }
-  for (let i = 2; i < CHART_DAYS && todo.length < 2 + BACKFILL_PER_RUN; i++) {
+  for (let i = 2; i < CHART_DAYS && todo.length < most; i++) {
     const d = addDays(today, -i);
     if (!todo.includes(d) && changed(d, storage.get("d:" + d))) todo.push(d);
   }
@@ -440,11 +443,11 @@ async function update(why, nowMs, today) {
   let todaySlots = [];
   for (const date of todo) {
     const rest = restFor(date, days);
-    if (!rest) { storage.set("d:" + date, { min: null, night: !!nightOn[date], at: nowMs }); continue; }
+    if (!rest) { storage.set("d:" + date, { min: null, night: !!nightOn[date], en: energyOn, at: nowMs }); continue; }
     const prev = storage.get("d:" + addDays(date, -1));
-    const energy = settings.energy === false ? null : { evening: prev && prev.energy ? prev.energy.end : null, usualHrv, nowMin: date === today ? nowMin : null };
+    const energy = !energyOn ? null : { evening: prev && prev.energy ? prev.energy.end : null, usualHrv, nowMin: date === today ? nowMin : null };
     const r = await readDay(date, rest, max, energy, pre[date]);
-    storage.set("d:" + date, { ...r.day, at: nowMs });
+    storage.set("d:" + date, { ...r.day, en: energyOn, at: nowMs });
     if (date === today) todaySlots = r.slots;
   }
   for (const k of storage.keys()) if (k.startsWith("d:") && k.slice(2) < addDays(today, -KEEP_DAYS)) storage.remove(k);
@@ -571,4 +574,7 @@ function blocks(today, slots, nowMs) {
 function show(today, slots, nowMs) { ui.show(blocks(today, slots, nowMs), { today: true }); }
 
 every(15, () => serial(() => refresh("timer")));
-on("WATCH_HEALTH_READ_DONE", () => serial(() => refresh("health read")));
+on("PLUGIN_STARTED", () => serial(() => refresh("start")));
+// Energy switched on: the days scored without it are scored again, more of them a run.
+on("SETTINGS_CHANGED", () => serial(() => refresh("settings")));
+on("WATCH_HEALTH_READ_DONE", (e) => { if (e && e.watch) eventWatch = e.watch; return serial(() => refresh("health read")); });

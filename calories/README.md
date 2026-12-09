@@ -17,4 +17,5 @@ ones can be removed from the row menu) and the foods you had before under Often 
   characters; above 900 kcal per 100 g is refused as wrong. Not found or no answer: a note, use quick add.
 - Units: the page shows and takes the app's unit (kcal or kJ); entries and settings are in kcal.
 - Reminder (off by default): a phone notification at 20:00 when nothing is entered that day. Nothing goes to the watch.
-- Several watches at once: turn it on for one watch only; each instance has its own Recent list and reminder.
+- Several watches at once: burned is each instance's own watch's; each instance has its own Recent list; the
+  reminder comes once a day for all of them.

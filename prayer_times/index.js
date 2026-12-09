@@ -4,8 +4,8 @@
 // event worked out again at its own time; about a minute off at most. Times are epoch ms, worked out per date in UTC
 // hours from a UTC date's 00:00, so a clock change (DST) never moves them. The UTC date is the one whose solar noon falls
 // on the local date (near the date line, UTC+13 and +14, that is the day before), so every moment lands on its own day.
-// Timers: every 15 min the plan of the coming moments, also when the watch connects or sends new values (so a changed
-// setting shows soon); a moment within 15 min gets an after() to its minute (while the app runs). A moment found up to
+// Timers: every 15 min the plan of the coming moments, also when the plugin starts, a setting changes, the watch
+// connects or sends new values (a new location); a moment within 15 min gets an after() to its minute (while the app runs). A moment found up to
 // 20 min late is still sent; later ones are skipped with a log line. With no watch connected a moment waits (up to 20 min).
 // Logs name kinds and counts only, never a moment or the tradition (religion is personal).
 // Storage: "place" the last location (rounded to 0.05 degree, never logged), "on" per moment on/off, "times" own
@@ -303,8 +303,12 @@ function config() {
   };
 }
 
+// This instance's watch (several watches at once: its night and connection), else the connected one.
 function ctxWatch() {
-  try { const ws = context().watches || []; return ws.find((w) => w.connected) || ws[0] || null; } catch (e) { return null; }
+  try {
+    const ws = context().watches || [], own = plugin.watch;
+    return (own && ws.find((w) => w.id === own.id)) || ws.find((w) => w.connected) || ws[0] || null;
+  } catch (e) { return null; }
 }
 
 // The phone's location as the app gives it (2 decimals) for the times; kept rounded to 0.05 degree (about 5 km) for
@@ -480,10 +484,11 @@ function run(why) {
 }
 
 every(15, () => run("timer"));
+on("PLUGIN_STARTED", () => run("start"));
+on("SETTINGS_CHANGED", () => run("settings"));
 on("TIMEZONE_CHANGED", () => run("time zone"));
 on("LOCALE_CHANGED", () => run("language"));
-// Soon after the plugin starts and after a changed setting (read at the next event): the watch connecting or sending
-// values. A moment that waited for the watch goes out when it connects.
+// A moment that waited for the watch goes out when it connects; new values may hold a new location.
 on("WATCH_CONNECTION_CHANGED", (e) => { if (e && e.fields && e.fields.connected === false) return; run("watch connected"); });
 on("WATCH_VALUES_CHANGED", () => run("values"));
 on("ui:toggle", (e) => {
