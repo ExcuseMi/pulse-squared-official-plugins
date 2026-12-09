@@ -1,14 +1,14 @@
 # What you ate against what the watch says you burned, per day; entries are the app's food data.
 id: calories
 name: Calories
-version: 0.1.0
+version: 0.1.1
 # The plugin interface version it was written for.
 spi: 0.4.27
 beta: true
 description: "What you ate against what your watch says you burned, per day: quick add, one tap for foods you had before, a barcode lookup at Open Food Facts, a daily goal and a 30-day chart. What you eat is kept as the app's food data, so other plugins and Health Connect see it too."
 author: ExcuseMi
 permissions:
-  events: [WATCH_VALUES_CHANGED, UNITS_CHANGED]
+  events: [WATCH_VALUES_CHANGED, WATCH_CONNECTION_CHANGED, UNITS_CHANGED, TIMEZONE_CHANGED]
   actions: [phone.notify]
   fetch: [world.openfoodfacts.org]
   reads: [STEPS]
@@ -63,14 +63,17 @@ strings:
     quick: "Quick add"
     add: "Add"
     scan: "Scan a barcode"
-    product: "{name}: {kcal} per 100 g"
+    product: "{name}: {kcal} per 100 {unit}"
     add_portion: "Add"
-    serving: "1 portion ({grams} g)"
-    per_100: "100 g"
+    serving: "1 portion ({amount} {unit})"
+    per_100: "100 {unit}"
     grams: "Grams"
+    millilitres: "Millilitres"
     cancel: "Cancel"
     not_found: "Not found at Open Food Facts, or without energy: enter it with quick add"
     lookup_failed: "Open Food Facts did not answer: try again later or use quick add"
+    add_failed: "Not added: the app refused it. Try again"
+    remove_failed: "Not removed: try again"
     today: "Today"
     remove: "Remove"
     often: "Often"
@@ -87,7 +90,7 @@ strings:
     s_goal: "Goal per day (kcal)"
     s_goal_d: "With a fixed goal"
     s_deficit: "Margin (kcal)"
-    s_deficit_d: "With Burned minus a margin: how much less than burned. Burned grows through the day as the watch counts"
+    s_deficit_d: "With Burned minus a margin: how much less than burned. Burned is today's so far, at least your average of the last 7 days"
     s_reminder: "Reminder at 20:00"
     s_reminder_d: "A phone notification when nothing is entered that day"
   nl:
@@ -109,14 +112,17 @@ strings:
     quick: "Snel toevoegen"
     add: "Toevoegen"
     scan: "Barcode scannen"
-    product: "{name}: {kcal} per 100 g"
+    product: "{name}: {kcal} per 100 {unit}"
     add_portion: "Toevoegen"
-    serving: "1 portie ({grams} g)"
-    per_100: "100 g"
+    serving: "1 portie ({amount} {unit})"
+    per_100: "100 {unit}"
     grams: "Gram"
+    millilitres: "Milliliter"
     cancel: "Annuleren"
     not_found: "Niet gevonden bij Open Food Facts, of zonder energie: vul het in bij snel toevoegen"
     lookup_failed: "Open Food Facts gaf geen antwoord: probeer het later opnieuw of gebruik snel toevoegen"
+    add_failed: "Niet toegevoegd: de app weigerde het. Probeer het opnieuw"
+    remove_failed: "Niet verwijderd: probeer het opnieuw"
     today: "Vandaag"
     remove: "Verwijderen"
     often: "Vaak"
@@ -133,6 +139,6 @@ strings:
     s_goal: "Doel per dag (kcal)"
     s_goal_d: "Bij een vast doel"
     s_deficit: "Marge (kcal)"
-    s_deficit_d: "Bij Verbruikt min een marge: hoeveel minder dan verbruikt. Verbruikt groeit door de dag terwijl het horloge telt"
+    s_deficit_d: "Bij Verbruikt min een marge: hoeveel minder dan verbruikt. Verbruikt is wat het horloge vandaag telde, minstens je gemiddelde van de laatste 7 dagen"
     s_reminder: "Herinnering om 20:00"
     s_reminder_d: "Een melding op de telefoon als er die dag niets is ingevuld"
