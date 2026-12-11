@@ -1,19 +1,22 @@
-// Prayer times: the moments of one tradition, worked out on the phone from its location (no network), as a message on
-// the watch at each moment (and a reminder before, when set), conditions for When rules and a page with today's times.
+// Prayer times: the moments of one tradition, worked out on the phone from its location (no network), published as the
+// moment "prayer" for routines (the app fires it at the time or the minutes before a routine picks; the plugin sends
+// nothing itself), the facts prayer_now and minutes_to_prayer for conditions, and a page with today's times.
 // Sun: the low precision solar coordinates of the Astronomical Almanac (as in NOAA's and Jean Meeus's formulas), each
 // event worked out again at its own time; about a minute off at most. Times are epoch ms, worked out per date in UTC
 // hours from a UTC date's 00:00, so a clock change (DST) never moves them. The UTC date is the one whose solar noon falls
 // on the local date (near the date line, UTC+13 and +14, that is the day before), so every moment lands on its own day.
-// Timers: every 15 min the plan of the coming moments, also when the plugin starts, a setting changes, the watch
-// connects or sends new values (a new location); a moment within 15 min gets an after() to its minute (while the app runs). A moment found up to
-// 20 min late is still sent; later ones are skipped with a log line. With no watch connected a moment waits (up to 20 min).
+// Moments: a prayer's key is its name (moments at the same minute share one, "maariv+havdalah") and its instant the real
+// time at the place, so a moment worked out again elsewhere is a new occurrence when it moved more than the tolerance.
+// Timers: every 15 min the plan of the coming moments, also when the plugin starts, a setting changes or the watch sends
+// new values (a new location); a fact change within 15 min gets an after() to its minute (while the app runs).
 // Logs name kinds and counts only, never a moment or the tradition (religion is personal).
-// Storage: "place" the last location (rounded to 0.05 degree, never logged), "on" per moment on/off, "times" own
-// times of fixed moments, "adj" Islam minutes per prayer, "sent" what was sent (key -> ms), "held" the conditions set,
-// "tr" the tradition of the last run.
+// Storage: "place" the last location (rounded to 0.05 degree, never logged), "on" per moment in My prayers, "times" own
+// times of fixed moments, "adj" Islam minutes per prayer, "held" the facts set, "pub" the moments published, "opts"
+// the tradition and language of the prayers' options.
 
 const MIN = 60000, HOUR = 3600000, DAY = 86400000, RAD = Math.PI / 180;
-const LATE = 20 * MIN, AHEAD = 15 * MIN, SETS = 4, SET_MS = 50, SOON = [5, 15, 30];
+// LATE: moments this long past still published (the moment's late); SOON: picks of Next prayer within (timers).
+const LATE = 15 * MIN, AHEAD = 15 * MIN, SETS = 4, SET_MS = 50, SOON = [5, 15, 30], STALE = 20 * MIN;
 
 // Moments per tradition: [id, on by default, its own time when it is a fixed one].
 const MOMENTS = {
@@ -264,28 +267,15 @@ function windowFact(windows, now) {
   return null;
 }
 
-function facts(list, now, o) {
+// The facts: prayer_now (from a counted moment for o.win minutes) and minutes_to_prayer (whole minutes to the next
+// counted one; a countdown, so it holds STALE at most and each run sets it again). Counted: My prayers that are prayers.
+function factsOf(list, now, o) {
   const ts = list.filter((m) => m.on && !MARKS[m.id]).map((m) => m.t);
-  const out = { prayer_now: windowFact(ts.map((t) => [t, t + (o.win || 20) * MIN]), now) };
-  for (const n of SOON) out["next_within_" + n] = windowFact(ts.map((t) => [t - n * MIN, t]), now);
-  return out;
-}
-
-// ---------------- Night ----------------
-
-function minutesOfDay(hhmm) { const m = /^(\d\d?):(\d\d)/.exec(String(hhmm || "")); return m ? +m[1] * 60 + +m[2] : null; }
-// The night as the app counts it: the watch's night window and bedtime to wake-up, else 22:00 to 09:30.
-function nightSpans(ws) {
-  const spans = [];
-  for (const [a, b] of [["night_start", "night_end"], ["bedtime", "wake_time"]]) {
-    const x = minutesOfDay(ws && ws[a]), y = minutesOfDay(ws && ws[b]);
-    if (x !== null && y !== null && x !== y) spans.push([x, y]);
-  }
-  return spans.length ? spans : [[22 * 60, 9 * 60 + 30]];
-}
-function inNight(ms, spans) {
-  const d = new Date(ms), m = d.getHours() * 60 + d.getMinutes();
-  return spans.some(([a, b]) => (a < b ? m >= a && m < b : m >= a || m < b));
+  const next = ts.filter((x) => x > now).sort((a, b) => a - b)[0];
+  return {
+    prayer_now: windowFact(ts.map((x) => [x, x + (o.win || 20) * MIN]), now),
+    minutes_to_prayer: next === undefined ? null : { value: Math.floor((next - now) / MIN), until: Math.min(next, now + STALE) },
+  };
 }
 
 // ---------------- The app ----------------
@@ -298,17 +288,9 @@ function config() {
   return {
     tr: MOMENTS[tr] ? tr : "islam", method: opt(s.method, "auto"), asr: opt(s.asr, "auto"), rule: opt(s.high_lat, "auto"),
     hijri: num(s.hijri_adjust, 0), ramadan: s.ramadan !== false, candles: num(s.candles, 18), amrit: num(s.amrit, 180),
-    rem: num(s.reminder, 0), win: num(s.now_minutes, 20), nightToo: s.night_too === true,
+    win: num(s.now_minutes, 20),
     on: storage.get("on") || {}, times: storage.get("times") || {}, adj: storage.get("adj") || {},
   };
-}
-
-// This instance's watch (several watches at once: its night and connection), else the connected one.
-function ctxWatch() {
-  try {
-    const ws = context().watches || [], own = plugin.watch;
-    return (own && ws.find((w) => w.id === own.id)) || ws.find((w) => w.connected) || ws[0] || null;
-  } catch (e) { return null; }
 }
 
 // The phone's location as the app gives it (2 decimals) for the times; kept rounded to 0.05 degree (about 5 km) for
@@ -338,54 +320,53 @@ function group(list) {
   return out;
 }
 const names = (items, o) => items.map((m) => nameOf(m.id, m.date, o.tr, o)).join(", ");
-// The next moment switched on after t, with the others at its minute.
+// The next moment in My prayers after t, with the others at its minute.
 function nextGroup(list, t) {
   const n = list.find((m) => m.on && m.t > t);
   return n ? list.filter((m) => m.on && m.t === n.t) : [];
 }
-const count = (n) => n + (n === 1 ? " moment" : " moments");
 
-// Sends what is due: moments from now - LATE to now, reminders likewise; each once (by key), at most 4 a run.
-function deliver(list, now, o, spans, connected) {
-  // The first run and a changed tradition: what is past already counts as given.
-  const first = storage.get("sent") === undefined || storage.get("tr") !== o.tr;
-  if (storage.get("tr") !== o.tr) storage.set("tr", o.tr);
-  const sent = storage.get("sent") || {};
-  for (const k of Object.keys(sent)) if (sent[k] < now - 2 * DAY) delete sent[k];
-  let actions = 0;
-  const on = list.filter((m) => m.on);
-  const due = (at, k) => at <= now && !(k in sent);
-  const kinds = [["at", (m) => m.t, on]];
-  if (o.rem > 0) kinds.push(["before", (m) => m.t - o.rem * MIN, on.filter((m) => m.t > now)]);
-  for (const [kind, when, items] of kinds) {
-    for (const g of group(items.filter((m) => due(when(m), kind + ":" + m.key)))) {
-      const at = when(g.items[0]), what = names(g.items, o), keys = g.items.map((m) => kind + ":" + m.key);
-      const mark = () => keys.forEach((k) => { sent[k] = now; });
-      const n = count(g.items.length);
-      if (first || at < now - 3 * HOUR) { mark(); continue; }
-      if (at < now - LATE) { log(kind + ": " + n + " missed, " + Math.round((now - at) / MIN) + " min late, not sent"); mark(); continue; }
-      // The night of when the message goes out (now), not of the moment itself.
-      if (!o.nightToo && inNight(now, spans)) { log(kind + ": " + n + " in your night, not sent"); mark(); continue; }
-      if (!connected) { log(kind + ": " + n + " due, no watch connected, kept for up to 20 min"); continue; }
-      if (actions >= 4) break;
-      const title = what + " " + format.time(g.t);
-      if (kind === "at") {
-        const next = nextGroup(list, g.t);
-        watch.notify(title, next.length ? t("next_line", { name: names(next, o), time: format.time(next[0].t) }) : t("now_line"),
-          { reason: t("reason_at", { name: what }), source: "at_time", key: keys.join(","), deadline: g.t + Math.max(o.win, 15) * MIN });
-      } else {
-        const left = Math.max(1, Math.round((g.t - now) / MIN));
-        watch.notify(title, t("in_min", { n: left }), { reason: t("reason_before", { name: what, n: left }), source: "before", key: keys.join(","), deadline: g.t });
-      }
-      log(kind + ": " + n + " sent" + (now - at > MIN ? ", " + Math.round((now - at) / MIN) + " min late" : ""));
-      mark();
-      actions++;
-    }
-  }
-  storage.set("sent", sent);
+// ---------------- The moment "prayer" ----------------
+
+// The moments from LATE ago on (the plan reaches 48 h and more), those at the same minute as one ("Maariv, Havdalah"):
+// key the names ("maariv+havdalah"), at the real instant, tagged with each id and "mine" when one is in My prayers.
+// Values: the names, the time and the next of My prayers after it ("Next: Asr 15:41").
+function prayerMoments(list, now, o) {
+  return group(list.filter((m) => m.t >= now - LATE)).map((g) => {
+    const ids = g.items.map((m) => m.id), next = nextGroup(list, g.t);
+    const attrs = { prayers: g.items.some((m) => m.on) ? ids.concat("mine") : ids };
+    const values = { name: names(g.items, o), time: g.t, next: next.length ? t("next_line", { name: names(next, o), time: format.time(next[0].t) }) : t("now_line") };
+    return { key: ids.join("+"), at: g.t, attrs, values };
+  });
 }
 
-// Sets the conditions that changed or run out within 20 min, at most SETS a run and for SET_MS.
+// Given again only when they changed, and after a start (the app may hold none).
+let given = false;
+function publishMoments(list) {
+  const text = JSON.stringify(list);
+  if (given && storage.get("pub") === text) return;
+  try {
+    moments.publish("prayer", list);
+    storage.set("pub", text);
+    given = true;
+  } catch (e) { log("moments refused: " + e.message); }
+}
+
+// The options of the param prayers: My prayers, every moment, then the tradition's moments; again after a start, a
+// changed tradition or language.
+let optsGiven = false;
+function giveOptions(o, why) {
+  const key = o.tr + ":" + t("p_mine");
+  if (optsGiven && why !== "language" && storage.get("opts") === key) return;
+  try {
+    options.set("prayer", "prayers", [{ id: "mine", label: t("p_mine") }, { id: "any", label: t("p_all") }]
+      .concat(MOMENTS[o.tr].map(([id]) => ({ id, label: t("m_" + id) }))));
+    storage.set("opts", key);
+    optsGiven = true;
+  } catch (e) { log("options refused: " + e.message); }
+}
+
+// Sets the facts that changed or run out within 20 min, at most SETS a run and for SET_MS.
 let leftover = false, started = false;
 function publish(f, now) {
   const held = started ? storage.get("held") || {} : {}; // after a start the app holds none: all again
@@ -400,20 +381,21 @@ function publish(f, now) {
     if (!need) continue;
     if (done >= SETS || (done > 0 && Date.now() - start >= SET_MS)) { leftover = true; break; }
     try {
-      if (x) conditions.set(id, v, { validMinutes: Math.min(10080, Math.max(1, Math.ceil((until - now) / MIN))) });
-      else conditions.set(id, null);
-    } catch (e) { log("condition " + id + " not set: " + e.message); done++; continue; }
+      if (x) facts.set(id, v, { validMinutes: Math.min(10080, Math.max(1, Math.ceil((until - now) / MIN))) });
+      else facts.set(id, null);
+    } catch (e) { log("fact " + id + " not set: " + e.message); done++; continue; }
     held[id] = [v, until];
     done++;
   }
   storage.set("held", held);
 }
 
-// An after() to the next moment, reminder or change of a condition within 15 min (or a second for left-over sets).
+// An after() to the next change of a fact within 15 min: a counted moment, the picks of Next prayer within before it,
+// the end of Prayer time now (or a second for left-over sets).
 let nextAt = Infinity, waiting = 0;
-function schedule(list, f, now, o) {
+function schedule(list, f, now) {
   const times = [];
-  for (const m of list) if (m.on) { times.push(m.t); if (o.rem > 0) times.push(m.t - o.rem * MIN); }
+  for (const m of list) if (m.on && !MARKS[m.id]) { times.push(m.t); for (const n of SOON) times.push(m.t - n * MIN); }
   for (const k of Object.keys(f)) if (f[k]) times.push(f[k].until);
   let next = Math.min(...times.filter((x) => x > now));
   if (leftover) next = Math.min(next, now + 1000);
@@ -430,16 +412,10 @@ function inText(ms) {
   return m < 60 ? t("in_min", { n: format.number(m) }) : t("in_h_min", { h: format.number(Math.floor(m / 60)), m: format.number(m % 60) });
 }
 
-function sourceOff(id) {
-  try { const s = sources.setup(id); return !!s && s.on === false; } catch (e) { return false; }
-}
-
 function blocks(p, list, now, o) {
   const out = [];
   if (!p) out.push({ type: "note", text: t("ui_no_location"), tone: "warn" });
   if (p && p.kept) out.push({ type: "note", text: t("ui_kept_place") });
-  if (sourceOff("at_time")) out.push({ type: "note", text: t("ui_at_off"), tone: "warn" });
-  if (o.rem > 0 && sourceOff("before")) out.push({ type: "note", text: t("ui_before_off"), tone: "warn" });
   const today = dateOf(now);
   const next = nextGroup(list, now);
   if (next.length) out.push({ type: "value", label: t("ui_next", { name: names(next, o) }), value: format.time(next[0].t), sub: inText(next[0].t - now) });
@@ -458,7 +434,7 @@ function blocks(p, list, now, o) {
     const m = momentsOf(o.tr, today, p, o), gone = MOMENTS[o.tr].filter(([id]) => id in m && !isFinite(m[id]));
     if (gone.length) out.push({ type: "note", text: t("ui_no_sun", { names: gone.map(([id]) => t("m_" + id)).join(", ") }) });
   }
-  out.push({ type: "text", text: t("ui_on_watch") });
+  out.push({ type: "text", text: t("ui_mine") });
   for (const [id, , def] of MOMENTS[o.tr]) {
     out.push({ type: "toggle", id: "on." + id, label: t("m_" + id), value: isOn(id, o) });
     if (def) out.push({ type: "input", id: "time." + id, label: t("ui_time_of", { name: t("m_" + id) }), kind: "time", value: o.times[id] || def });
@@ -467,19 +443,18 @@ function blocks(p, list, now, o) {
     out.push({ type: "text", text: t("ui_adjust") });
     for (const id of PRAYERS) out.push({ type: "input", id: "adj." + id, label: t("m_" + id), kind: "number", value: Number(o.adj[id]) || 0, unit: t("unit_min"), min: -30, max: 30, step: 1 });
   }
-  if (!o.nightToo) out.push({ type: "note", text: t("ui_night") });
   return out;
 }
 
 function run(why) {
   const now = Date.now(), o = config(), p = place();
-  const list = p ? plan(p, o, addDays(dateOf(now), -1), 3) : [];
-  const f = p ? facts(list, now, o) : { prayer_now: null, next_within_5: null, next_within_15: null, next_within_30: null };
-  const w = ctxWatch() || {};
-  if (p) deliver(list, now, o, nightSpans(w.settings), w.connected === true);
+  const list = p ? plan(p, o, addDays(dateOf(now), -1), 4) : [];
+  const f = p ? factsOf(list, now, o) : { prayer_now: null, minutes_to_prayer: null };
+  giveOptions(o, why);
+  if (p) publishMoments(prayerMoments(list, now, o));
   ui.show(blocks(p, list, now, o), { today: true });
   publish(f, now);
-  if (p) schedule(list, f, now, o);
+  if (p) schedule(list, f, now);
   if (why !== "on time" && why !== "timer" && why !== "values") log("Prayer times (" + why + "): " + (p ? list.filter((m) => m.on && m.t > now).length + " ahead" : "no location yet"));
 }
 
@@ -488,24 +463,12 @@ on("PLUGIN_STARTED", () => run("start"));
 on("SETTINGS_CHANGED", () => run("settings"));
 on("TIMEZONE_CHANGED", () => run("time zone"));
 on("LOCALE_CHANGED", () => run("language"));
-// A moment that waited for the watch goes out when it connects; new values may hold a new location.
-on("WATCH_CONNECTION_CHANGED", (e) => { if (e && e.fields && e.fields.connected === false) return; run("watch connected"); });
+// New values may hold a new location.
 on("WATCH_VALUES_CHANGED", () => run("values"));
 on("ui:toggle", (e) => {
   const id = String(e.id).slice(3), on = storage.get("on") || {};
   on[id] = e.value === true;
   storage.set("on", on);
-  // Switched on: what of it is past already counts as given (no message for a moment some minutes ago).
-  const sent = storage.get("sent"), p = on[id] && sent ? place() : null;
-  if (p) {
-    const now = Date.now(), o = config(), rem = o.rem * MIN;
-    for (const m of plan(p, o, addDays(dateOf(now), -1), 3)) {
-      if (m.id !== id) continue;
-      if (m.t <= now) sent["at:" + m.key] = now;
-      if (rem > 0 && m.t - rem <= now) sent["before:" + m.key] = now;
-    }
-    storage.set("sent", sent);
-  }
   run("switch");
 });
 on("ui:input", (e) => {

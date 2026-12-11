@@ -632,11 +632,11 @@ test("strings: EN and NL have the same keys and placeholders; every key the mani
   const ph = (s) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(",");
   for (const k of Object.keys(EN)) assert.equal(ph(NL[k]), ph(EN[k]), k);
   for (const [k, v] of Object.entries({ ...EN, ...Object.fromEntries(Object.entries(NL).map(([a, b]) => ["nl." + a, b])) })) {
-    assert.ok(!/provider|\bsources?\b|\bfacts?\b|automation|—/i.test(v), k + ": " + v);
+    assert.ok(!/provider|\bsources?\b|\bfacts?\b|automation|\u2014/i.test(v), k + ": " + v);
   }
   for (const m of MANIFEST.matchAll(/\b(?:name|sentence|notSentence|label|title|about): (\w+)/g)) if (m[1] !== "Weather" && m[1] !== "Home") assert.ok(m[1] in EN, m[1]);
   for (const m of MANIFEST.matchAll(/\b(?:title|text): (sg_\w+)/g)) assert.ok(m[1] in EN, m[1]);
-  assert.ok(!/—/.test(code + MANIFEST + fs.readFileSync(new URL("README.md", dir), "utf8")));
+  assert.ok(!/\u2014/.test(code + MANIFEST + fs.readFileSync(new URL("README.md", dir), "utf8")));
 });
 
 // ---------------- Time: the app stops a call over 200 ms on the phone (facts.set is a write there) ----------------

@@ -586,5 +586,5 @@ test("strings: EN and NL have the same keys and placeholders, every t() key and 
   for (const m of MANIFEST.matchAll(/^    (?:label|description|default): (\w+)$/gm)) if (!/^\d+$|^(true|false)$/.test(m[1])) assert.ok(m[1] in EN, m[1]);
   for (const m of MANIFEST.matchAll(/^    options: \[(.*)\]$/gm)) for (const o of m[1].split(", ")) assert.ok(o in EN && o in NL, o);
   const readme = fs.readFileSync(new URL("README.md", dir), "utf8");
-  assert.ok(!/—|–/.test(MANIFEST + code + readme));
+  assert.ok(!/\u2014|\u2013/.test(MANIFEST + code + readme));
 });

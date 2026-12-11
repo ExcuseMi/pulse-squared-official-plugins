@@ -381,7 +381,7 @@ test("a run shows the Today card and the page", async () => {
   assert.ok(b.some((x) => x.label === "Energy per day" && x.series.length === 2));
   assert.equal(h.sent.length, 0);
   assert.ok(h.store["d:" + DAY].min > 0);
-  assert.ok(!JSON.stringify(b).includes("—"), "no em-dash");
+  assert.ok(!JSON.stringify(b).includes("\u2014"), "no em-dash");
 });
 
 test("R7 with energy on the advice is on the Today card (first 3 blocks), then energy", async () => {
@@ -590,7 +590,7 @@ test("N5 no two chart points share a time (also on the days the clocks change)",
 
 test("Dutch texts, the manifest's strings match and no em-dash", async () => {
   assert.deepEqual(Object.keys(EN).sort(), Object.keys(NL).sort());
-  assert.ok(!MANIFEST.includes("—") && !code.includes("—"));
+  assert.ok(!MANIFEST.includes("\u2014") && !code.includes("\u2014"));
   for (const k of Object.keys(EN)) assert.deepEqual((EN[k].match(/\{\w+\}/g) || []).sort(), (NL[k].match(/\{\w+\}/g) || []).sort(), k);
   const h = plugin({ now: at(14, 56), data: data(), dutch: true });
   await h.tick();
