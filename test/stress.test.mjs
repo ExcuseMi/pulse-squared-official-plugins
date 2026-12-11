@@ -76,7 +76,7 @@ const store = (o) => ({
 
 function plugin(opts = {}) {
   const lang = opts.dutch ? NL : EN;
-  const h = { now: opts.now ?? at(15), store: opts.store ?? {}, shared: opts.shared ?? {}, timers: [], handlers: {}, sent: [], logs: [], shown: [], data: opts.data ?? {}, calls: 0 };
+  const h = { now: opts.now ?? at(15), store: opts.store ?? {}, shared: opts.shared ?? {}, timers: [], handlers: {}, sent: [], fired: [], logs: [], shown: [], data: opts.data ?? {}, calls: 0 };
   class FakeDate extends Date {
     constructor(...a) { if (a.length) super(...a); else super(h.now); }
     static now() { return h.now; }
@@ -95,7 +95,8 @@ function plugin(opts = {}) {
     format: { time: (ms) => { const d = new Date(ms); return p2(d.getHours()) + ":" + p2(d.getMinutes()); }, date: (ms) => localDate(ms), number: (n) => String(n) },
     log: (s) => h.logs.push(s),
     context: () => ({ watches: opts.watches ?? [{ id: "w1", name: "Watch", model: "DW-H5600", connected: true, values: {}, profile: { birthDate: "1986-05-01" }, ...(opts.watchSettings ? { settings: opts.watchSettings } : {}) }], phone: opts.phone ?? {} }),
-    watch: { notify: (title, message, o) => { if (h.notifyThrows) throw new Error(h.notifyThrows); h.sent.push({ title, message, ...o }); } },
+    watch: { notify: (title, message, o) => { h.sent.push({ title, message, ...o }); } },
+    triggers: { fire: (id, f) => { if (h.fireThrows) throw new Error(h.fireThrows); h.fired.push({ id, f }); } },
     ui: { show: (b, o) => { checkBlocks(b); h.shown.push({ blocks: b, ...o }); } },
     history: async (kind, r) => {
       h.calls++;
@@ -197,36 +198,25 @@ test("R3 without a resting heart rate or without samples the day is not known (n
   assert.equal(fns.scoreDay({ date: DAY, samples: [], hours: hours(), rest: 60, max: 180 }).day.min, null);
 });
 
-// ---------------- Breathing prompt ----------------
+// ---------------- High stress ----------------
 
 function slotsOf(s, hs = hours()) { return fns.scoreDay({ date: DAY, samples: s, hours: hs, rest: 60, max: 180 }).slots; }
 
-test("a prompt is due after 20 min of high stress while still, recent and without a gap", () => {
+test("high stress for 20 min while still, recent and without a gap", () => {
   const s = slotsOf(samples(14, 30, 24, 112));
   const now = fns.minutesOf(hhmm(14, 55));
-  assert.deepEqual({ ...fns.promptDue(s, now, 20) }, { from: fns.minutesOf(hhmm(14, 34)), bpm: 112 });
-  assert.equal(fns.promptDue(s, now, 30), null, "not long enough");
-  assert.equal(fns.promptDue(s, fns.minutesOf(hhmm(15, 30)), 20), null, "too old");
-  assert.equal(fns.promptDue(slotsOf(samples(14, 30, 24, (i) => (i === 10 ? 90 : 112))), now, 20), null, "one medium slot");
-  assert.equal(fns.promptDue(slotsOf([...samples(14, 10, 10, 112), ...samples(14, 40, 14, 112)]), now, 20), null, "a gap");
+  assert.deepEqual({ ...fns.highFor(s, now, 20) }, { from: fns.minutesOf(hhmm(14, 34)), bpm: 112 });
+  assert.equal(fns.highFor(s, now, 30), null, "not long enough");
+  assert.equal(fns.highFor(s, fns.minutesOf(hhmm(15, 30)), 20), null, "too old");
+  assert.equal(fns.highFor(slotsOf(samples(14, 30, 24, (i) => (i === 10 ? 90 : 112))), now, 20), null, "one medium slot");
+  assert.equal(fns.highFor(slotsOf([...samples(14, 10, 10, 112), ...samples(14, 40, 14, 112)]), now, 20), null, "a gap");
 });
 
-test("R1 no prompt while the stretch's hour has no record yet (may be a walk)", () => {
+test("R1 no high stress while the stretch's hour has no record yet (may be a walk)", () => {
   const upTo13 = hours(Object.fromEntries(Array.from({ length: 10 }, (_, i) => [14 + i, null])));
   const now = fns.minutesOf(hhmm(14, 56));
-  assert.equal(fns.promptDue(slotsOf(samples(14, 30, 24, 112), upTo13), now, 20), null);
-  assert.ok(fns.promptDue(slotsOf(samples(14, 30, 24, 112)), now, 20));
-});
-
-test("R6 the prompt's result: after 15 min, at least 3 samples, dropped from 3 bpm", () => {
-  const atMin = fns.minutesOf(hhmm(14, 55));
-  const one = slotsOf([{ time: hhmm(14, 58), bpm: 111 }]);
-  assert.equal(fns.promptResult({ atMin, bpm: 112 }, one, atMin + 4), null, "one sample, too early");
-  assert.equal(fns.promptResult({ atMin, bpm: 112 }, one, atMin + 20), null, "one sample");
-  const lower = slotsOf(samples(14, 58, 10, 106));
-  assert.equal(fns.promptResult({ atMin, bpm: 112 }, lower, atMin + 10), null, "15 min not over");
-  assert.deepEqual({ ...fns.promptResult({ atMin, bpm: 112 }, lower, atMin + 16) }, { before: 112, after: 106, dropped: true });
-  assert.equal(fns.promptResult({ atMin, bpm: 112 }, slotsOf(samples(14, 58, 10, 111)), atMin + 16).dropped, false, "1 bpm is no drop");
+  assert.equal(fns.highFor(slotsOf(samples(14, 30, 24, 112), upTo13), now, 20), null);
+  assert.ok(fns.highFor(slotsOf(samples(14, 30, 24, 112)), now, 20));
 });
 
 // ---------------- Morning check ----------------
@@ -368,14 +358,17 @@ function data(bad = 2, day = DAY) {
 }
 const warn = (b) => b.filter((x) => x.tone === "warn");
 
-test("defaults: energy on, the prompt off, 20 min", () => {
-  assert.deepEqual(DEFAULTS, { energy: true, prompt: false, prompt_minutes: "20" });
-  assert.match(MANIFEST, /^version: 0\.1\.2$/m);
+test("defaults: energy on; triggers instead of a prompt, nothing sent by itself", () => {
+  assert.deepEqual(DEFAULTS, { energy: true });
+  assert.match(MANIFEST, /^version: 0\.1\.3$/m);
+  assert.doesNotMatch(MANIFEST, /watch\.notify/);
+  for (const n of [10, 15, 20, 30, 45]) assert.match(MANIFEST, new RegExp("- id: stress_high_" + n + "\\n      name: t_high_" + n + "\\n[^]*?fields: \\[bpm\\]"));
+  assert.equal(EN.t_high_20, "High stress for 20 min");
   assert.match(MANIFEST, /^spi: 0\.4\.28$/m);
   assert.match(MANIFEST, /^beta: true$/m);
 });
 
-test("a run shows the Today card and the page; the prompt stays off by default", async () => {
+test("a run shows the Today card and the page", async () => {
   const h = plugin({ now: at(14, 56), data: data() });
   await h.tick();
   assert.equal(h.shown.length, 1);
@@ -430,7 +423,6 @@ test("the watch of this instance (plugin.watch), else the one of the health read
     { id: "w2", connected: false, values: {}, profile: { birthDate: "1990-01-01" }, settings: { night_start: "01:00", night_end: "05:00" } }];
   const own = plugin({ watches, watch: { id: "w2", address: null, name: "Second", model: "GBX-100" } });
   assert.equal(own.ctx.profile().birthDate, "1990-01-01");
-  assert.equal(own.ctx.watchSettings().night_start, "01:00");
   const one = plugin({ watches, data: data() });
   assert.equal(one.ctx.profile().birthDate, "1950-01-01", "one watch at a time: the connected one");
   await one.read({ watch: "w2" });
@@ -520,36 +512,33 @@ test("N10 a workout from before midnight still counts after it", async () => {
   assert.equal(h.store["d:" + DAY].hours[0], 0);
 });
 
-test("the breathing prompt: sent once when on and awake, with a deadline, then its result is logged", async () => {
-  const h = plugin({ now: at(14, 56), data: data(), settings: { prompt: true } });
+test("high stress fires each N once per stretch, at most once per 2 h, and sends nothing", async () => {
+  const h = plugin({ now: at(14, 56), data: data() });
   await h.tick();
-  assert.deepEqual(h.sent.map((s) => s.message), ["Take a minute to breathe calmly"]);
-  assert.equal(h.sent[0].deadline, at(14, 56) + 10 * 60000);
+  assert.deepEqual(h.fired.map((f) => f.id), ["stress_high_10", "stress_high_15", "stress_high_20"]);
+  assert.deepEqual({ ...h.fired[0].f }, { bpm: 112 });
+  assert.equal(h.sent.length, 0);
   await h.tick();
-  assert.equal(h.sent.length, 1, "at most once per 2 h");
-  h.data.heart_rate.push(...samples(15, 0, 14, 92));
-  h.now = at(15, 15);
+  assert.equal(h.fired.length, 3, "the same stretch");
+  // The stretch ends, a new one within 2 h: not again; after 2 h: again.
+  h.now = at(15, 40);
   await h.tick();
-  assert.ok(h.logs.some((l) => /Breathing prompt at 14:56: heart rate dropped$/.test(l)), h.logs.join("\n"));
-  assert.deepEqual(h.store.prompts.map((p) => [p.before, p.after, p.dropped]), [[112, 92, true]]);
+  h.data.heart_rate.push(...samples(16, 0, 24, 112));
+  h.now = at(16, 26);
+  await h.tick();
+  assert.equal(h.fired.length, 3);
+  // A stretch more than 2 h after the last fire, the one before ended: fired again.
+  const again = plugin({ now: at(14, 56), data: data(), store: { high: { 10: { on: false, at: at(12, 50) }, 15: { on: false, at: at(13, 0) } } } });
+  await again.tick();
+  assert.deepEqual(again.fired.map((f) => f.id), ["stress_high_10", "stress_high_20"]);
 });
 
-test("N4 a prompt of an earlier day shows its date", async () => {
-  const h = plugin({ now: at(14, 56), data: data(), store: { prompts: [{ at: at(10, 0, addDays(DAY, -2)), before: 112, after: 100, dropped: true }] } });
-  await h.tick();
-  const list = h.blocks().find((x) => x.label === "Breathing prompts");
-  assert.equal(list.items[0].title, addDays(DAY, -2) + ", 10:00");
-});
-
-test("B4 a refused watch message still updates the page, once, and is not retried every run", async () => {
-  const h = plugin({ now: at(14, 56), data: data(), settings: { prompt: true } });
-  h.notifyThrows = "not approved: watch.notify";
+test("B4 a refused trigger still updates the page and is logged", async () => {
+  const h = plugin({ now: at(14, 56), data: data() });
+  h.fireThrows = "triggers.fire: plugin off";
   await h.tick();
   assert.equal(h.shown.length, 1);
-  await h.tick();
-  assert.equal(h.shown.length, 2);
-  assert.equal(h.logs.filter((l) => l.includes("refused")).length, 1, h.logs.join("\n"));
-  assert.equal(h.store.prompt, undefined);
+  assert.ok(h.logs.some((l) => l === "High stress for 10 min: trigger refused: triggers.fire: plugin off"), h.logs.join("\n"));
 });
 
 test("B4 a refused history request still shows the page; the next run recovers", async () => {
@@ -564,36 +553,12 @@ test("B4 a refused history request still shows the page; the next run recovers",
   assert.ok(h.store["d:" + DAY].min > 0);
 });
 
-test("R2 the prompt is not sent asleep, driving, on Do Not Disturb or at night", async () => {
-  for (const phone of [{ asleep: true }, { driving: true }, { dnd: true }]) {
-    const h = plugin({ now: at(14, 56), data: data(), settings: { prompt: true }, phone });
-    await h.tick();
-    assert.equal(h.sent.length, 0, JSON.stringify(phone));
-  }
-  const due = async (hh, mm, watchSettings) => {
-    const d = data(0); const start = hh * 60 + mm - 26;
-    d.heart_rate = samples(Math.floor(start / 60), start % 60, 26, 112);
-    const h = plugin({ now: at(hh, mm), data: d, settings: { prompt: true }, watchSettings });
-    await h.tick();
-    return h;
-  };
-  // 22:00 to 09:00 always.
-  assert.deepEqual(await Promise.all([[8, 58], [10, 30], [21, 30], [22, 0]].map(async ([hh, mm]) => (await due(hh, mm)).sent.length)), [0, 1, 1, 0]);
-  const night = await due(22, 56);
-  assert.ok(night.logs.some((l) => l.includes("not sent: night")));
-  // The watch's own night window and bedtime as well.
-  const ws = { night_start: "21:00", night_end: "07:00" };
-  assert.equal((await due(21, 30, ws)).sent.length, 0);
-  assert.equal((await due(10, 30, ws)).sent.length, 1);
-  assert.equal((await due(20, 50, { bedtime: "20:30", wake_time: "06:30" })).sent.length, 0);
-});
-
 test("N1 a run logs on change only", async () => {
-  const h = plugin({ now: at(22, 56), data: data(), settings: { prompt: true } });
+  const h = plugin({ now: at(22, 56), data: data() });
   h.data.heart_rate.push(...samples(22, 30, 24, 112));
   await h.tick(); await h.tick(); await h.tick();
   assert.equal(h.logs.filter((l) => l.startsWith("Stress: ")).length, 1, h.logs.join("\n"));
-  assert.equal(h.logs.filter((l) => l.includes("not sent")).length, 1);
+  assert.equal(h.logs.filter((l) => l.includes("fired")).length, 3);
 });
 
 test("N5 no two chart points share a time (also on the days the clocks change)", async () => {
@@ -609,12 +574,12 @@ test("Dutch texts, the manifest's strings match and no em-dash", async () => {
   assert.deepEqual(Object.keys(EN).sort(), Object.keys(NL).sort());
   assert.ok(!MANIFEST.includes("—") && !code.includes("—"));
   for (const k of Object.keys(EN)) assert.deepEqual((EN[k].match(/\{\w+\}/g) || []).sort(), (NL[k].match(/\{\w+\}/g) || []).sort(), k);
-  const h = plugin({ now: at(14, 56), data: data(), dutch: true, settings: { prompt: true } });
+  const h = plugin({ now: at(14, 56), data: data(), dutch: true });
   await h.tick();
   const b = h.blocks();
   assert.equal(b[1].label, "Energie");
   assert.equal(b[0].text, NL.advice);
-  assert.equal(h.sent[0].message, NL.prompt_text);
+  assert.equal(NL.t_high_20, "Hoge stress gedurende 20 min");
 });
 
 // Once, from the run in UTC: this file again in other zones, on the days the clocks change there.

@@ -3,15 +3,15 @@
 // Score per heart rate sample: % of heart rate reserve above rest, (bpm - rest) / (max - rest). Levels: calm, low,
 // medium, high; medium and high are stress minutes. Not counted: hours with many steps or high energy, the first
 // 15 min after such an hour, workouts and 15 min after them, and sleep.
-// Optional breathing prompt (setting, off): N min of high stress while still (each hour of it read from the watch), awake,
-// not driving, not on Do Not Disturb, not at night (22:00 to 09:00 and the watch's night window and bedtime), at most once
-// per 2 h; 15 min later a log line says whether the heart rate dropped.
+// Triggers "High stress for N min" (stress_high_<N>): N min of high stress while still (each hour of it read from the
+// watch), once per stretch and at most once per 2 h for each N. The plugin sends nothing to the watch itself: a routine
+// under Routines does (and its conditions decide: awake, not driving, not at night).
 // Morning check: last night's HRV and resting heart rate against the person's own normal range (7 to 30 nights
 // before); 2 days in a row with low HRV and a high resting heart rate give one plain advice line, shown on that day only.
 // Energy level (setting, on): our own 0 to 100 estimate from the night, activity and stress (constants E below).
 // Storage: "d:<date>" one day ({min, hours[24], lv[4], rest, max, at, n (samples), hn (hours), night, en (energy on),
-// energy: {start, end, p: [[minute, value]]}}; min null: nothing to score), "prompt" (a prompt waiting for its result),
-// "prompts" (the last results), "lastPrompt" (ms), "morning" (the last check).
+// energy: {start, end, p: [[minute, value]]}}; min null: nothing to score), "high" ({N: {on, at}}: the stretch fired and
+// when), "morning" (the last check).
 
 const BOUNDS = [10, 20, 35]; // % of heart rate reserve where low, medium and high start
 const STRESS_LEVEL = 2; // medium and high count as stress minutes
@@ -22,10 +22,8 @@ const KEEP_DAYS = 60;
 const CHART_DAYS = 30;
 const BACKFILL_PER_RUN = 2, BACKFILL_SETTINGS = 6; // older days scored a run; more after a changed setting
 const LATE_DAYS = 6; // on a health read, days 2 to 6 back are scored again when their data changed
-const PROMPT_GAP_MS = 2 * 3600000;
-const NIGHT_FROM = 22, NIGHT_TO = 9; // no prompt from 22:00 to 09:00, nor in the watch's own night
-const PROMPT_DEADLINE_MS = 10 * 60000; // a prompt not on the watch within 10 min is dropped
-const RESULT_AFTER_MIN = 15, RESULT_SAMPLES = 3, DROP_BPM = 3, DROP_PCT = 3;
+const HIGH_MINUTES = [10, 15, 20, 30, 45]; // the triggers stress_high_<N>
+const HIGH_GAP_MS = 2 * 3600000;
 const MAX_ABOVE_PREDICTED = 10; // a day's highest heart rate raises the maximum by at most this (one spike is no maximum)
 const NORMAL_MIN = 7, NORMAL_MAX = 30;
 const LEVELS = ["calm", "low", "medium", "high"];
@@ -108,7 +106,7 @@ function hourStates(hours) {
     state[k] = steps <= STILL_STEPS && (kcalLimit === null || !(h.kcal > kcalLimit));
   }
   state.quiet = quiet; // the quiet hours' energy, kcal an hour (null: too few hours)
-  return state; // absolute hour -> true still, false active; absent: no record (counted as still, but no prompt)
+  return state; // absolute hour -> true still, false active; absent: no record (counted as still, but no high stress trigger)
 }
 
 // One day scored. input: {date, samples: HeartRateSample[], hours: HourRecord[], workouts: [{start, end}] (epoch ms),
@@ -162,10 +160,10 @@ function scoreDay(input) {
   return { day: { min: scored ? Math.round(minutes) : null, hours: hoursMin.map(Math.round), lv: lv.map(Math.round), rest, max, n: samples.length }, slots };
 }
 
-// A breathing prompt is due: the last `need` minutes of slots, ending within 15 min of nowMin, are all still and high,
+// High stress for `need` min: the last `need` minutes of slots, ending within 15 min of nowMin, are all still and high,
 // without a gap, and each slot's hour was read from the watch as still (an hour not read yet may be a walk).
 // Gives {from, bpm} (the average heart rate of that stretch) or null.
-function promptDue(slots, nowMin, need) {
+function highFor(slots, nowMin, need) {
   if (!slots.length) return null;
   const last = slots[slots.length - 1];
   if (last.m < nowMin - 15 || last.m > nowMin + 1) return null;
@@ -180,17 +178,6 @@ function promptDue(slots, nowMin, need) {
     if (covered >= need) return { from: s.m, bpm: Math.round(sum / n) };
   }
   return null;
-}
-
-// The result of a prompt at atMin: the average heart rate 3 to 15 min after it, against before. Only once those 15 min
-// are over and with at least 3 samples; dropped from 3 bpm and 3 % down.
-function promptResult(prompt, slots, nowMin) {
-  if (nowMin < prompt.atMin + RESULT_AFTER_MIN) return null;
-  const after = slots.filter((s) => s.m >= prompt.atMin + 3 && s.m <= prompt.atMin + RESULT_AFTER_MIN).map((s) => s.bpm);
-  if (after.length < RESULT_SAMPLES) return null;
-  const bpm = Math.round(after.reduce((a, b) => a + b, 0) / after.length);
-  const drop = prompt.bpm - bpm;
-  return { before: prompt.bpm, after: bpm, dropped: drop >= DROP_BPM && drop >= (prompt.bpm * DROP_PCT) / 100 };
 }
 
 // Mean and spread of the nights before `date` (the last 30, at least 7); sd has a floor so a steady person is not
@@ -364,24 +351,6 @@ function ownWatch() {
   } catch (e) { return {}; }
 }
 function profile() { return ownWatch().profile || {}; }
-function phone() { try { return context().phone || {}; } catch (e) { return {}; } }
-function watchSettings() { return ownWatch().settings || {}; }
-
-function minutesOfDay(hhmm) { const m = /^(\d\d?):(\d\d)/.exec(String(hhmm || "")); return m ? +m[1] * 60 + +m[2] : null; }
-// The night: always 22:00 to 09:00, and also the watch's night window and bedtime to wake-up when it has them.
-function nightSpans(ws) {
-  const spans = [[NIGHT_FROM * 60, NIGHT_TO * 60]];
-  for (const [a, b] of [["night_start", "night_end"], ["bedtime", "wake_time"]]) {
-    const x = minutesOfDay(ws && ws[a]), y = minutesOfDay(ws && ws[b]);
-    if (x !== null && y !== null && x !== y) spans.push([x, y]);
-  }
-  return spans;
-}
-function inNight(ms, spans) {
-  const d = new Date(ms), m = d.getHours() * 60 + d.getMinutes();
-  return spans.some(([a, b]) => (a < b ? m >= a && m < b : m >= a || m < b));
-}
-
 let running = null;
 function serial(fn) {
   const next = (running || Promise.resolve()).then(fn, fn).catch((e) => log("Stress: " + (e && e.message ? e.message : e)));
@@ -389,7 +358,7 @@ function serial(fn) {
   return next;
 }
 
-let lastRunLine = null, lastHeld = null;
+let lastRunLine = null;
 async function refresh(why) {
   const nowMs = Date.now();
   const today = dateOf(nowMs);
@@ -399,7 +368,7 @@ async function refresh(why) {
   } catch (e) {
     log("Stress: " + why + " run failed: " + (e && e.message ? e.message : e));
   }
-  try { breathe(todaySlots, nowMs); } catch (e) { log("Stress: breathing prompt failed: " + (e && e.message ? e.message : e)); }
+  try { high(todaySlots, nowMs); } catch (e) { log("Stress: high stress check failed: " + (e && e.message ? e.message : e)); }
   show(today, todaySlots, nowMs);
   const line = "Stress: " + ((storage.get("d:" + today) || {}).min ?? "-") + " min today";
   if (line !== lastRunLine) { lastRunLine = line; log(line + " (" + why + ")"); }
@@ -461,43 +430,28 @@ async function update(why, nowMs, today) {
   return todaySlots;
 }
 
-// ---------------- Breathing prompt ----------------
+// ---------------- High stress triggers ----------------
 
-function breathe(slots, nowMs) {
+// Fires stress_high_<N> once per stretch of N min of high stress while still, at most once per 2 h for each N; a
+// stretch that ends arms it again. Field bpm: the stretch's average heart rate.
+function high(slots, nowMs) {
   const nowMin = localMinutes(nowMs);
-  let waiting = storage.get("prompt");
-  if (waiting) {
-    // Today's slots hold the result; a prompt from yesterday has none of its own any more.
-    const r = dateOf(waiting.at) === dateOf(nowMs) ? promptResult(waiting, slots, nowMin) : null;
-    if (r || nowMin > waiting.atMin + 90) {
-      storage.remove("prompt");
-      const line = r ? (r.dropped ? "dropped" : "did not drop") : "no heart rate after it";
-      log("Breathing prompt at " + format.time(waiting.at) + ": heart rate " + line);
-      const list = (storage.get("prompts") || []).concat([{ at: waiting.at, before: waiting.bpm, after: r ? r.after : null, dropped: r ? r.dropped : false }]).slice(-5);
-      storage.set("prompts", list);
-      waiting = null;
+  const kept = storage.get("high") || {};
+  const next = {};
+  for (const n of HIGH_MINUTES) {
+    const k = kept[n] || {};
+    const due = highFor(slots, nowMin, n);
+    if (!due) { next[n] = { on: false, at: k.at ?? null }; continue; }
+    if (k.on || (k.at != null && nowMs - k.at >= 0 && nowMs - k.at < HIGH_GAP_MS)) { next[n] = { on: true, at: k.at ?? null }; continue; }
+    next[n] = { on: true, at: nowMs };
+    try {
+      triggers.fire("stress_high_" + n, { bpm: due.bpm });
+      log("High stress for " + n + " min while still: fired");
+    } catch (e) {
+      log("High stress for " + n + " min: trigger refused: " + (e && e.message ? e.message : e));
     }
   }
-  if (!settings.prompt) return;
-  const need = Number(settings.prompt_minutes) || 20;
-  const due = promptDue(slots, nowMin, need);
-  if (!due) { lastHeld = null; return; }
-  const p = phone();
-  const why = p.asleep === true ? "asleep" : p.driving === true ? "driving" : p.dnd === true ? "Do Not Disturb" :
-    inNight(nowMs, nightSpans(watchSettings())) ? "night" :
-    nowMs - (storage.get("lastPrompt") || 0) < PROMPT_GAP_MS ? "within 2 h of the last" : waiting ? "one waiting" : null;
-  if (why) { if (why !== lastHeld) { lastHeld = why; log("Breathing prompt due, not sent: " + why); } return; }
-  lastHeld = null;
-  // Kept as sent also when refused, so a refusal is not tried again every run.
-  storage.set("lastPrompt", nowMs);
-  try {
-    watch.notify(t("prompt_title"), t("prompt_text"), { reason: t("prompt_reason", { minutes: need }), deadline: nowMs + PROMPT_DEADLINE_MS });
-  } catch (e) {
-    log("Breathing prompt refused: " + (e && e.message ? e.message : e));
-    return;
-  }
-  storage.set("prompt", { at: nowMs, atMin: nowMin, bpm: due.bpm });
-  log("Breathing prompt sent: " + need + " min high while still");
+  storage.set("high", next);
 }
 
 // ---------------- Blocks ----------------
@@ -557,14 +511,6 @@ function blocks(today, slots, nowMs) {
     if (m.hrv) items.push({ title: t("hrv"), sub: range(m.hrvRange), trailing: t("ms", { n: format.number(m.hrv) }) + (m.lowHrv ? " " + t("mark_low") : "") });
     if (m.rest) items.push({ title: t("rest"), sub: range(m.restRange), trailing: t("bpm", { n: format.number(m.rest) }) + (m.highRest ? " " + t("mark_high") : "") });
     out.push({ type: "list", label: t("morning_label", { date: format.date(msOf(m.date)) }), items });
-  }
-  const prompts = storage.get("prompts") || [];
-  if (prompts.length) {
-    out.push({ type: "list", label: t("prompts_label"), items: prompts.slice().reverse().map((p) => ({
-      title: dateOf(p.at) === today ? format.time(p.at) : t("date_time", { date: format.date(p.at), time: format.time(p.at) }),
-      sub: p.after === null ? t("prompt_no_hr") : (p.dropped ?? p.after < p.before) ? t("prompt_dropped") : t("prompt_same"),
-      trailing: p.after === null ? t("bpm", { n: format.number(p.before) }) : t("bpm_change", { from: format.number(p.before), to: format.number(p.after) }),
-    })) });
   }
   if (settings.energy !== false || advice) out.push({ type: "note", text: t("how") });
   if (settings.energy !== false && line) out.push({ type: "note", text: t("energy_how") });

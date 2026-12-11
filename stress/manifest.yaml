@@ -1,41 +1,51 @@
 # Stress and energy level estimated from heart rate while still, steps and energy per hour, and the night.
 id: stress
 name: Stress
-version: 0.1.2
+version: 0.1.3
 # The plugin interface version it was written for.
 spi: 0.4.28
 beta: true
-description: "Stress minutes estimated from your heart rate while you sit still, an energy level from 0 to 100, an optional breathing prompt on the watch and a morning check of your night's HRV and resting heart rate. An estimate, not a medical measure."
+description: "Stress minutes estimated from your heart rate while you sit still, an energy level from 0 to 100, the trigger High stress for 10 to 45 min for your routines (a breathing reminder, say) and a morning check of your night's HRV and resting heart rate. An estimate, not a medical measure."
 author: ExcuseMi
 permissions:
   events: [WATCH_HEALTH_READ_DONE]
-  actions: [watch.notify]
   history: [days, hours, heart_rate, nights, workouts]
-  reads: [PHONE_STATE, BODY_PROFILE, WATCH_SETTINGS]
+  reads: [BODY_PROFILE]
   storage: true
   timers: true
   ui: [today]
+provides:
+  triggers:
+    - id: stress_high_10
+      name: t_high_10
+      description: t_high_description
+      fields: [bpm]
+    - id: stress_high_15
+      name: t_high_15
+      description: t_high_description
+      fields: [bpm]
+    - id: stress_high_20
+      name: t_high_20
+      description: t_high_description
+      fields: [bpm]
+    - id: stress_high_30
+      name: t_high_30
+      description: t_high_description
+      fields: [bpm]
+    - id: stress_high_45
+      name: t_high_45
+      description: t_high_description
+      fields: [bpm]
 settings:
   - key: energy
     type: boolean
     label: energy_setting
     description: energy_setting_description
     default: true
-  - key: prompt
-    type: boolean
-    label: prompt_setting
-    description: prompt_setting_description
-    default: false
-  - key: prompt_minutes
-    type: choice
-    label: prompt_minutes_setting
-    description: prompt_minutes_description
-    default: "20"
-    options: ["10", "15", "20", "30", "45"]
 strings:
   en:
     plugin.name: "Stress"
-    plugin.description: "Stress minutes estimated from your heart rate while you sit still, an energy level from 0 to 100, an optional breathing prompt on the watch and a morning check of your night's HRV and resting heart rate. An estimate, not a medical measure."
+    plugin.description: "Stress minutes estimated from your heart rate while you sit still, an energy level from 0 to 100, the trigger High stress for 10 to 45 min for your routines (a breathing reminder, say) and a morning check of your night's HRV and resting heart rate. An estimate, not a medical measure."
     today_label: "Stress today"
     unit_min: "min"
     min: "{n} min"
@@ -61,13 +71,6 @@ strings:
     mark_low: "(low)"
     mark_high: "(high)"
     morning_label: "Morning check, {date}"
-    prompts_label: "Breathing prompts"
-    prompt_dropped: "Heart rate dropped"
-    prompt_same: "Heart rate did not drop"
-    prompt_no_hr: "No heart rate after it"
-    prompt_title: "Stress"
-    prompt_text: "Take a minute to breathe calmly"
-    prompt_reason: "{minutes} min of high stress while still"
     how: "Estimated from your heart rate while you sit still: how far it is above your resting heart rate. Movement and the 15 min after it do not count. Not a medical measure."
     energy_label: "Energy level"
     energy_sub: "Started at {start} · stress today {stress}"
@@ -81,13 +84,15 @@ strings:
     energy_how: "Energy level is an estimate from your heart rate, activity and night, not a measurement. Sleep and calm moments fill it up; activity and stress use it."
     energy_setting: "Energy level"
     energy_setting_description: "A level from 0 to 100 that a good night fills and activity and stress use"
-    prompt_setting: "Breathing prompt on the watch"
-    prompt_setting_description: "After a while of high stress while you sit still. Not at night (22:00 to 09:00 and the watch's night window), while driving, asleep or on Do Not Disturb, at most once every 2 hours"
-    prompt_minutes_setting: "Minutes of high stress first"
-    prompt_minutes_description: "How long the stress lasts before the prompt"
+    t_high_10: "High stress for 10 min"
+    t_high_15: "High stress for 15 min"
+    t_high_20: "High stress for 20 min"
+    t_high_30: "High stress for 30 min"
+    t_high_45: "High stress for 45 min"
+    t_high_description: "High stress while you sit still for this long, read from the watch's heart rate; once per stretch, at most once every 2 hours. {bpm} is the heart rate"
   nl:
     plugin.name: "Stress"
-    plugin.description: "Stressminuten geschat uit je hartslag als je stilzit, een energieniveau van 0 tot 100, een ademhalingsmelding op het horloge als je wilt en een ochtendcheck van de HRV en rusthartslag van je nacht. Een schatting, geen medische meting."
+    plugin.description: "Stressminuten geschat uit je hartslag als je stilzit, een energieniveau van 0 tot 100, de trigger Hoge stress gedurende 10 tot 45 min voor je routines (bijvoorbeeld een ademhalingsherinnering) en een ochtendcheck van de HRV en rusthartslag van je nacht. Een schatting, geen medische meting."
     today_label: "Stress vandaag"
     unit_min: "min"
     min: "{n} min"
@@ -113,13 +118,6 @@ strings:
     mark_low: "(laag)"
     mark_high: "(hoog)"
     morning_label: "Ochtendcheck, {date}"
-    prompts_label: "Ademhalingsmeldingen"
-    prompt_dropped: "Hartslag ging omlaag"
-    prompt_same: "Hartslag ging niet omlaag"
-    prompt_no_hr: "Geen hartslag erna"
-    prompt_title: "Stress"
-    prompt_text: "Neem een minuut om rustig te ademen"
-    prompt_reason: "{minutes} min hoge stress terwijl je stilzat"
     how: "Geschat uit je hartslag als je stilzit: hoe ver die boven je rusthartslag ligt. Bewegen en de 15 min erna tellen niet mee. Geen medische meting."
     energy_label: "Energie"
     energy_sub: "Begon op {start} · stress vandaag {stress}"
@@ -133,7 +131,9 @@ strings:
     energy_how: "Energie is een schatting uit je hartslag, beweging en nacht, geen meting. Slaap en rustige momenten vullen het aan; beweging en stress kosten energie."
     energy_setting: "Energie"
     energy_setting_description: "Een niveau van 0 tot 100 dat een goede nacht aanvult en dat beweging en stress verbruiken"
-    prompt_setting: "Ademhalingsmelding op het horloge"
-    prompt_setting_description: "Na een tijd hoge stress terwijl je stilzit. Niet 's nachts (22:00 tot 09:00 en het nachtvenster van het horloge), tijdens het rijden, als je slaapt of op Niet storen, hooguit eens per 2 uur"
-    prompt_minutes_setting: "Eerst zoveel minuten hoge stress"
-    prompt_minutes_description: "Hoe lang de stress duurt voor de melding"
+    t_high_10: "Hoge stress gedurende 10 min"
+    t_high_15: "Hoge stress gedurende 15 min"
+    t_high_20: "Hoge stress gedurende 20 min"
+    t_high_30: "Hoge stress gedurende 30 min"
+    t_high_45: "Hoge stress gedurende 45 min"
+    t_high_description: "Zo lang hoge stress terwijl je stilzit, uit de hartslag van het horloge; één keer per periode, hooguit eens per 2 uur. {bpm} is de hartslag"
