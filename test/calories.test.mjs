@@ -50,7 +50,7 @@ function plugin(opts = {}) {
   const unit = opts.unit ?? "kcal";
   const now = opts.now ?? noon();
   const h = { now, store: opts.store ?? {}, shared: opts.shared ?? {}, timers: [], handlers: {}, food: opts.food ?? [], days: opts.days ?? [],
-    shown: [], logs: [], notified: [], fetched: [], answer: opts.answer, refuse: opts.refuse ?? {} };
+    shown: [], logs: [], facts: [], fetched: [], answer: opts.answer, refuse: opts.refuse ?? {} };
   class FakeDate extends Date {
     constructor(...a) { if (a.length) super(...a); else super(h.now); }
     static now() { return h.now; }
@@ -108,7 +108,8 @@ function plugin(opts = {}) {
       const a = h.answer || { status: 404 };
       return { status: a.status, ok: a.status === 200, json: async () => a.body };
     },
-    phone: { notify: (title, text) => h.notified.push({ title, text }) },
+    // spi 0.5.0: typed facts for routines (no phone.notify any more).
+    facts: { set: (id, value, o) => { if (h.refuse.facts) throw new Error("facts: refused"); h.facts.push({ id, value, ...(o || {}) }); } },
     ui: { show: (b, o) => { // as JsUi: no blank text, ids unique
       const ids = new Set();
       for (const blk of b) {
@@ -234,16 +235,41 @@ zoned("Remove on entries of plugin.id", async () => {
   assert.equal(items.find((i) => i.id === "a").actions, undefined);
 });
 
-// 0.4.28: two watches, two instances: one reminder at 20:00 (the day marked in storage.shared).
-zoned("reminder once with two instances", async () => {
-  const now = local(DAY + "T20:00:00"), shared = {}, food = [];
-  const a = plugin({ now, shared, food, settings: { reminder: true }, watch: { id: "w1", address: null, name: "A", model: "DW-H5600" } });
-  const b = plugin({ now, shared, food, settings: { reminder: true }, watch: { id: "w2", address: null, name: "B", model: "GBX-100" } });
-  for (const h of [a, b]) await h.timers.find((x) => x.time === "20:00").fn();
-  assert.equal(a.notified.length + b.notified.length, 1);
-  a.now = b.now = local("2026-03-11T20:00:00");
-  for (const h of [b, a]) await h.timers.find((x) => x.time === "20:00").fn();
-  assert.equal(a.notified.length + b.notified.length, 2, "again the next day");
+// 0.5.0: the fact entered_today (any plugin's food of the local day), valid to midnight, set only when it changes.
+zoned("entered_today: no, then yes after an add, set once per change, no again after midnight", async () => {
+  const h = plugin({ food: [{ id: "y", plugin: "js:other", time: local("2026-03-09T23:30:00"), kcal: 300 }] });
+  await h.render();
+  assert.deepEqual(h.facts.map((f) => ({ ...f })), [{ id: "entered_today", value: false, validMinutes: 11 * 60 }]);
+  await h.render();
+  assert.equal(h.facts.length, 1, "unchanged: not set again");
+  await h.fire("ui:input", { id: "quick", value: 80 });
+  assert.deepEqual(h.facts.map((f) => f.value), [false, true]);
+  h.now = local("2026-03-11T00:01:00");
+  await h.timers.find((x) => x.time === "00:01").fn();
+  assert.deepEqual(h.facts.map((f) => f.value), [false, true, false]);
+  assert.equal(h.facts[2].validMinutes, 23 * 60 + 59);
+  assert.ok(!h.timers.some((x) => x.time === "20:00"), "no own reminder");
+});
+
+zoned("entered_today: another plugin's food counts; a refused set is logged and the page still draws", async () => {
+  const h = plugin({ food: [{ id: "a", plugin: "js:other", time: local(DAY + "T08:00:00"), kcal: 300 }] });
+  await h.render();
+  assert.equal(h.facts[0].value, true);
+  const r = plugin({ refuse: { facts: true } });
+  await r.render();
+  assert.equal(r.shown.length, 1);
+  assert.ok(r.logs.some((l) => l === "Calories: fact not set: facts: refused"), r.logs.join("\n"));
+});
+
+test("manifest: the fact, its condition and the 20:00 suggestion as a routine; no phone.notify, no reminder setting", () => {
+  assert.match(MANIFEST, /facts:\n    - \{id: entered_today, type: bool/);
+  assert.match(MANIFEST, /conditions:\n    - \{id: entered_today, fact: entered_today, name: c_entered, sentence: c_entered_s, notSentence: c_entered_not\}/);
+  assert.match(MANIFEST, /trigger: \{key: "app:time\/at", args: \{time: "20:00"\}\}\n        conditions: \[\{key: entered_today, not: true\}\]\n        steps: \[\{key: "app:phone\/notify", args: \{title: sg_remind_msg_title, text: sg_remind_msg_text\}\}\]/);
+  assert.doesNotMatch(MANIFEST, /phone\.notify|key: reminder|s_reminder/);
+  assert.doesNotMatch(code, /phone\.notify|settings\.reminder/);
+  assert.match(MANIFEST, /^spi: 0\.5\.0$/m);
+  assert.match(MANIFEST, /^version: 0\.2\.0$/m);
+  for (const k of ["c_entered", "c_entered_s", "c_entered_not", "sg_remind", "sg_remind_about", "sg_remind_msg_title", "sg_remind_msg_text"]) assert.ok(EN[k] && NL[k], k);
 });
 
 // B1
@@ -323,7 +349,7 @@ zoned("barcode: the product at Open Food Facts, a portion adds its grams; cached
   const h = plugin({ answer: { status: 200, body: PRODUCT } });
   await h.fire("ui:scan", { id: "barcode", value: "8712345678906", format: "ean13" });
   assert.match(h.fetched[0].url, /^https:\/\/world\.openfoodfacts\.org\/api\/v2\/product\/8712345678906\.json/);
-  assert.match(h.fetched[0].agent, /^PulseSquared-calories\/0\.1\.2 \(https:/);
+  assert.match(h.fetched[0].agent, /^PulseSquared-calories\/0\.2\.0 \(https:/);
   assert.equal(h.last().find((b) => b.type === "text").text, "Oat biscuits, Brand A: 450 kcal per 100 g");
   assert.deepEqual([...h.block("portion").options.map((o) => o.label)], ["1 portion (25 g)", "100 g"]);
   await h.fire("ui:choice", { id: "portion", value: "serving" });
@@ -529,27 +555,11 @@ zoned("a connection or a zone change draws the page", async () => {
   for (const e of ["WATCH_CONNECTION_CHANGED", "TIMEZONE_CHANGED"]) assert.match(MANIFEST, new RegExp("events: \\[[^\\]]*" + e));
 });
 
-zoned("history refused: the page still draws, the reminder does not throw", async () => {
-  const h = plugin({ refuse: { history: true }, settings: { reminder: true } });
+zoned("history refused: the page still draws, entered_today is not set (unknown, never a wrong no)", async () => {
+  const h = plugin({ refuse: { history: true } });
   await h.render();
   assert.equal(h.block("value").label, "Left today");
-  await h.timers.find((x) => x.time === "20:00").fn();
-  assert.equal(h.notified.length, 0);
-  assert.equal(h.shown.length, 2);
-});
-
-zoned("reminder at 20:00 only when on and nothing entered today (local day); off by default", async () => {
-  const at20 = (h) => h.timers.find((x) => x.time === "20:00").fn();
-  const now = local(DAY + "T20:00:00");
-  const off = plugin({ now });
-  await at20(off);
-  assert.equal(off.notified.length, 0);
-  const on = plugin({ now, settings: { reminder: true }, food: [{ id: "y", plugin: "js:calories", time: local("2026-03-09T23:30:00"), kcal: 300 }] });
-  await at20(on);
-  assert.deepEqual(on.notified.map((n) => ({ ...n })), [{ title: "Calories", text: "Nothing entered today yet" }]);
-  const ate = plugin({ now, settings: { reminder: true }, food: [{ id: "a", plugin: "js:calories", time: local(DAY + "T00:30:00"), kcal: 300 }] });
-  await at20(ate);
-  assert.equal(ate.notified.length, 0);
+  assert.equal(h.facts.length, 0);
 });
 
 zoned("logs carry no food names, barcodes or entry ids", async () => {
@@ -562,8 +572,8 @@ zoned("logs carry no food names, barcodes or entry ids", async () => {
   assert.ok(!h.logs.some((l) => /Apple|Oat|8712345678906|\bf1\b/.test(l)), h.logs.join("\n"));
 });
 
-test("shipped defaults: fixed goal 2000, reminder and new things off", () => {
-  assert.deepEqual(DEFAULTS, { goal_mode: "g_fixed", goal: 2000, deficit: 500, reminder: false });
+test("shipped defaults: fixed goal 2000; the reminder is a suggested routine, not a setting", () => {
+  assert.deepEqual(DEFAULTS, { goal_mode: "g_fixed", goal: 2000, deficit: 500 });
 });
 
 test("strings: EN and NL have the same keys and placeholders, every t() key and setting label exists, no dashes as punctuation", () => {

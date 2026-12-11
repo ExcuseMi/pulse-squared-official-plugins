@@ -16,6 +16,7 @@ ones can be removed from the row menu) and the foods you had before under Often 
   300 kept); kcal per 100 g or 100 ml (drinks in ml), from kJ when only that is given; a name is cut at 100
   characters; above 900 kcal per 100 g is refused as wrong. Not found or no answer: a note, use quick add.
 - Units: the page shows and takes the app's unit (kcal or kJ); entries and settings are in kcal.
-- Reminder (off by default): a phone notification at 20:00 when nothing is entered that day. Nothing goes to the watch.
-- Several watches at once: burned is each instance's own watch's; each instance has its own Recent list; the
-  reminder comes once a day for all of them.
+- Fact `entered_today` (any food of today, valid to midnight) with the condition "Food entered today". The reminder is
+  a suggested routine (off until turned on): at 20:00, when nothing is entered, a phone notification. The plugin sends
+  nothing itself.
+- Several watches at once: burned is each instance's own watch's; each instance has its own Recent list.

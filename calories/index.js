@@ -3,8 +3,8 @@
 // is: already the day's total (resting included), nothing is added to it.
 // Storage holds caches only: "recent" foods (name, kcal per portion, last amount, how often), "next" the next row id,
 // "name" the name waiting for the next quick add, "off:<code>" looked-up products (with the day they were asked),
-// "pending" the scanned product waiting for a portion, "note" a line about the last scan, add or remove. Shared by all
-// instances (several watches): "reminded" the day the 20:00 reminder went out, so it comes once.
+// "pending" the scanned product waiting for a portion, "note" a line about the last scan, add or remove.
+// The fact entered_today (any food today) is for routines: the suggested 20:00 reminder is one, nothing is sent here.
 // Energy is kept in kcal; the page shows and takes the app's unit (kcal or kJ).
 // Days are calendar days in the phone's zone (a clock change day has 23 or 25 hours).
 
@@ -109,6 +109,19 @@ async function eat(item, how) {
   return true;
 }
 
+// The fact entered_today (any food of today, of any plugin), valid until the next local midnight; set again only when
+// it changes or a new day starts (the page draws often, a fact is a write in the app).
+let factHeld = null;
+function entered(value, now) {
+  const key = dayOf(now) + ":" + value;
+  if (factHeld === key) return;
+  try {
+    facts.set("entered_today", value, { validMinutes: Math.max(1, Math.ceil((dayStart(now, -1) - now) / 60000)) });
+    factHeld = key;
+    log("Calories: entered today " + (value ? "yes" : "no"));
+  } catch (e) { log("Calories: fact not set: " + why(e)); }
+}
+
 function amountOf(r) { return r.amount ? r.amount + " " + (r.unit || "g") : t("portion_one"); }
 
 async function blocks() {
@@ -117,7 +130,9 @@ async function blocks() {
   let days = [];
   let entries = [];
   try { days = await history("days", { from: dayOf(dayStart(now, CHART_DAYS + 7)), to: today }); } catch (e) { log("Calories: days not read: " + why(e)); }
-  try { entries = await history("food", { from: today, to: today }); } catch (e) { log("Calories: food not read: " + why(e)); }
+  let read = false;
+  try { entries = await history("food", { from: today, to: today }); read = true; } catch (e) { log("Calories: food not read: " + why(e)); }
+  if (read) entered(entries.length > 0, now);
   const byDate = {};
   days.forEach((d) => { byDate[d.date] = d; });
   const eatenToday = entries.reduce((s, e) => s + (e.kcal || 0), 0);
@@ -302,16 +317,5 @@ on("ui:item", (e) => serial(async () => {
 }));
 
 for (const k of ["PLUGIN_STARTED", "SETTINGS_CHANGED", "WATCH_VALUES_CHANGED", "WATCH_CONNECTION_CHANGED", "UNITS_CHANGED", "TIMEZONE_CHANGED"]) on(k, () => serial(render));
-// A new day starts at 0 eaten.
+// A new day starts at 0 eaten, and entered_today at no.
 at("00:01", () => serial(render));
-
-// Once a day for all instances (several watches): the day is marked in the shared store.
-at("20:00", () => serial(async () => {
-  const today = dayOf(Date.now());
-  if (!settings.reminder || storage.shared.get("reminded") === today) return render();
-  let list;
-  try { list = await history("food", { from: today, to: today }); } catch (e) { log("Calories: reminder skipped, food not read: " + why(e)); return render(); }
-  storage.shared.set("reminded", today);
-  if (!list.length) { phone.notify(t("reminder_title"), t("reminder_text")); log("Calories: reminder sent, nothing entered today"); }
-  return render();
-}));

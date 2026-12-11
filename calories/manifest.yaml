@@ -1,15 +1,14 @@
 # What you ate against what the watch says you burned, per day; entries are the app's food data.
 id: calories
 name: Calories
-version: 0.1.2
+version: 0.2.0
 # The plugin interface version it was written for.
-spi: 0.4.28
+spi: 0.5.0
 beta: true
 description: "What you ate against what your watch says you burned, per day: quick add, one tap for foods you had before, a barcode lookup at Open Food Facts, a daily goal and a 30-day chart. What you eat is kept as the app's food data, so other plugins and Health Connect see it too."
 author: ExcuseMi
 permissions:
   events: [WATCH_VALUES_CHANGED, WATCH_CONNECTION_CHANGED, UNITS_CHANGED, TIMEZONE_CHANGED]
-  actions: [phone.notify]
   fetch: [world.openfoodfacts.org]
   reads: [STEPS]
   history: [days, food]
@@ -17,6 +16,21 @@ permissions:
   storage: true
   timers: true
   ui: [today]
+provides:
+  facts:
+    - {id: entered_today, type: bool, validMinutes: 1440}
+  conditions:
+    - {id: entered_today, fact: entered_today, name: c_entered, sentence: c_entered_s, notSentence: c_entered_not}
+  suggestions:
+    - id: remind
+      group: health
+      title: sg_remind
+      about: sg_remind_about
+      routine:
+        trigger: {key: "app:time/at", args: {time: "20:00"}}
+        conditions: [{key: entered_today, not: true}]
+        steps: [{key: "app:phone/notify", args: {title: sg_remind_msg_title, text: sg_remind_msg_text}}]
+      asks: []
 settings:
   - key: goal_mode
     type: choice
@@ -38,11 +52,6 @@ settings:
     default: 500
     min: 0
     max: 1500
-  - key: reminder
-    type: boolean
-    label: s_reminder
-    description: s_reminder_d
-    default: false
 strings:
   en:
     plugin.name: "Calories"
@@ -81,8 +90,13 @@ strings:
     forget: "Forget"
     portion_one: "1 portion"
     about: "Burned is your watch's energy for the day, an estimate. Tap a food under Often or Recent to add it again. A barcode goes to Open Food Facts (openfoodfacts.org, ODbL); nothing else leaves the phone."
-    reminder_title: "Calories"
-    reminder_text: "Nothing entered today yet"
+    c_entered: "Food entered today"
+    c_entered_s: "food is entered today"
+    c_entered_not: "nothing is entered today"
+    sg_remind: "Reminder at 20:00"
+    sg_remind_about: "A phone notification at 20:00 when nothing is entered that day"
+    sg_remind_msg_title: "Calories"
+    sg_remind_msg_text: "Nothing entered today yet"
     s_goal_mode: "Daily goal"
     s_goal_mode_d: "A fixed amount, or what your watch says you burned minus a margin"
     g_fixed: "Fixed"
@@ -91,8 +105,6 @@ strings:
     s_goal_d: "With a fixed goal"
     s_deficit: "Margin (kcal)"
     s_deficit_d: "With Burned minus a margin: how much less than burned. Burned is today's so far, at least your average of the last 7 days"
-    s_reminder: "Reminder at 20:00"
-    s_reminder_d: "A phone notification when nothing is entered that day"
   nl:
     plugin.name: "Calorieën"
     plugin.description: "Wat je at tegenover wat je horloge zegt dat je verbruikte, per dag: snel toevoegen, met één tik wat je eerder at, een barcode opzoeken bij Open Food Facts, een dagdoel en een grafiek van 30 dagen. Wat je eet wordt bewaard als voedingsgegevens van de app, dus andere plugins en Health Connect zien het ook."
@@ -130,8 +142,13 @@ strings:
     forget: "Vergeten"
     portion_one: "1 portie"
     about: "Verbruikt is de energie van je horloge voor de dag, een schatting. Tik op iets onder Vaak of Recent om het nog eens toe te voegen. Een barcode gaat naar Open Food Facts (openfoodfacts.org, ODbL); verder verlaat niets de telefoon."
-    reminder_title: "Calorieën"
-    reminder_text: "Vandaag nog niets ingevuld"
+    c_entered: "Vandaag eten ingevuld"
+    c_entered_s: "er vandaag eten is ingevuld"
+    c_entered_not: "er vandaag niets is ingevuld"
+    sg_remind: "Herinnering om 20:00"
+    sg_remind_about: "Een melding op de telefoon om 20:00 als er die dag niets is ingevuld"
+    sg_remind_msg_title: "Calorieën"
+    sg_remind_msg_text: "Vandaag nog niets ingevuld"
     s_goal_mode: "Dagdoel"
     s_goal_mode_d: "Een vast aantal, of wat je horloge zegt dat je verbruikte min een marge"
     g_fixed: "Vast"
@@ -140,5 +157,3 @@ strings:
     s_goal_d: "Bij een vast doel"
     s_deficit: "Marge (kcal)"
     s_deficit_d: "Bij Verbruikt min een marge: hoeveel minder dan verbruikt. Verbruikt is wat het horloge vandaag telde, minstens je gemiddelde van de laatste 7 dagen"
-    s_reminder: "Herinnering om 20:00"
-    s_reminder_d: "Een melding op de telefoon als er die dag niets is ingevuld"
