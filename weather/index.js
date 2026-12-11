@@ -1,34 +1,35 @@
-// Weather from Open-Meteo (no account): conditions and triggers for the person's routines (rain starts within N min,
-// rain today, pollen high today, air poor today); it sends nothing to the watch itself. The README lists the details.
-// A run (every 15 min, on start, a changed setting, the watch connecting): the forecast at most hourly (sooner after a move over 5 km, never
+// Weather from Open-Meteo (no account) for the person's routines: the moment "precipitation" (each spell of rain, snow
+// or hail ahead; the app fires it the chosen minutes before), the triggers rain_today, pollen_high_today and
+// air_poor_today, and typed facts for conditions. It sends nothing to the watch itself. The README lists the details.
+// A run (every 15 min, on start, the watch connecting): the forecast at most hourly (sooner after a move over 5 km, never
 // twice in 10 min), the rain steps once per quarter. Only the phone's coarse location (0.05 degree), never logged.
 // storage.shared (all watches, so one fetch): "w" the forecast, "tried", "rain" the rain steps, "backoff". storage (per
-// watch): "state" what was fired, "run" the schedule, "facts" the last values, "held" what the app was given.
+// watch): "state" what was fired, "run" the schedule, "facts" the last values, "held" what the app was given, "pub" the
+// last published moments.
 
 const FORECAST = "https://api.open-meteo.com/v1/forecast";
 const AIR = "https://air-quality-api.open-meteo.com/v1/air-quality";
-const HOURLY = "precipitation,precipitation_probability,temperature_2m,wind_gusts_10m,snowfall";
+const HOURLY = "precipitation,precipitation_probability,temperature_2m,wind_gusts_10m,snowfall,weather_code";
 // Pollen bands in grains/m3, from this value up: low, moderate, high, very high (the app's AirLevels).
 const POLLEN = { alder: [1, 10, 50, 200], birch: [1, 10, 80, 200], grass: [1, 30, 50, 150], mugwort: [1, 10, 30, 100], olive: [1, 10, 50, 200], ragweed: [1, 5, 20, 50] };
 const TYPES = Object.keys(POLLEN);
 const MIN = 60000, QUARTER = 15 * MIN, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const MAX_AGE = 3 * HOUR, REFRESH = HOUR, SPACING = 10 * MIN, MARGIN = 20 * MIN, RATE_WAIT = HOUR;
 const MOVE_KM = 5, FAR_KM = 25;
-// Hours asked from the current one: a day of rain ahead plus the 3 h a forecast is kept; air to 22:00 plus those 3 h.
-const FORECAST_HOURS = 30, AIR_HOURS = 24;
-// Each conditions.set is a write in the app (10 to 50 ms on a phone, counted in the plugin's 200 ms a call): only the
+// Hours asked from the current one: the 48 h the moments look ahead; air to 22:00 plus 3 h.
+const FORECAST_HOURS = 48, AIR_HOURS = 24;
+// Each facts.set is a write in the app (10 to 50 ms on a phone, counted in the plugin's 200 ms a call): only the
 // changed ones and those running out within RESET, at most SETS a call and for SET_MS, the rest a second later.
 const RESET = 25 * MIN, SETS = 4, SET_MS = 50, SET_DELAY = 1000;
 const RAIN_MM = 0.2, RAIN_P = 60, RAIN_Q = 0.1, GUST = 50;
-// Rain within N min as a condition (rain_within_<N>), and rain starts within N min as a trigger (rain_starts_<N>).
-const RAIN_MINUTES = [15, 30, 60, 120, 180], START_MINUTES = RAIN_MINUTES, COLD = [0, 5, 10];
+// WMO weather codes with hail (thunderstorm with slight or heavy hail).
+const HAIL = [96, 99];
 const DAY_END = 22, NOTES_FIRST = 7;
 const MORNING_LATE = 180, HOURLY_GAP = 55 * MIN;
 // European AQI bands: good, fair, moderate, poor, very poor (a value on a border goes to the better band).
 const AQI = ["good", "fair", "moderate", "poor", "very poor"];
 
-const IDS = RAIN_MINUTES.map((m) => "rain_within_" + m).concat(COLD.map((c) => "colder_than_" + c),
-  ["windy", "air_poor", "pollen_high"], TYPES.map((p) => "pollen_high_" + p));
+const IDS = ["raining", "minutes_until_rain", "temperature", "windy", "air_poor", "pollen_high"].concat(TYPES.map((p) => "pollen_high_" + p));
 
 // ---- Place ----
 
@@ -95,10 +96,14 @@ function parseForecast(text) {
   const t = times(h, "time");
   if (!t) return null;
   const mm = nums(h, "precipitation"), p = nums(h, "precipitation_probability"), temp = nums(h, "temperature_2m");
-  const gust = nums(h, "wind_gusts_10m"), snow = nums(h, "snowfall");
+  const gust = nums(h, "wind_gusts_10m"), snow = nums(h, "snowfall"), code = nums(h, "weather_code");
   return {
     off: typeof o.utc_offset_seconds === "number" ? o.utc_offset_seconds : 0,
-    hours: t.map((s, i) => ({ t: s, mm: at(mm, i), p: at(p, i), temp: at(temp, i), gust: at(gust, i), snow: at(snow, i) })),
+    hours: t.map((s, i) => {
+      const x = { t: s, mm: at(mm, i), p: at(p, i), temp: at(temp, i), gust: at(gust, i), snow: at(snow, i) };
+      if (at(code, i) !== null) x.code = at(code, i);
+      return x;
+    }),
     quarters: parseQuarters(o) || [],
   };
 }
@@ -118,7 +123,7 @@ function parseAir(text) {
   });
 }
 
-// ---- Facts: {value, until} or null (unknown: a When rule then uses its base value, never "no") ----
+// ---- Facts: {value, until} or null (unknown: a condition then is not known, never "no") ----
 
 function hourAt(list, now) {
   let found = null;
@@ -128,21 +133,57 @@ function hourAt(list, now) {
 function fresh(w, now) { const age = now - w.at; return age >= 0 && age < MAX_AGE; }
 function until(w, end) { return Math.min(end, w.at + MAX_AGE); }
 function wet(h, mm = RAIN_MM, p = RAIN_P) { return (h.mm ?? 0) >= mm || (h.p ?? 0) >= p; }
+function kindOf(h) { return h && HAIL.includes(h.code) ? "hail" : h && (h.snow ?? 0) > 0 ? "snow" : "rain"; }
 function aqiBand(v) { return v <= 20 ? 0 : v <= 40 ? 1 : v <= 60 ? 2 : v <= 80 ? 3 : 4; }
 function pollenHighValue(type, v) { return v >= POLLEN[type][2]; }
 
-// Rain or snow within the next minutes: the 15-minute steps when they cover the window, else the hours over it.
-function rainWithin(w, now, minutes, mm = RAIN_MM, p = RAIN_P, qmm = RAIN_Q) {
-  if (!fresh(w, now)) return null;
-  const end = now + minutes * MIN;
-  const qs = w.quarters.filter((q) => q.t * 1000 + QUARTER > now && q.t * 1000 < end);
-  const covered = qs.length > 0 && qs[0].t * 1000 <= now && qs[qs.length - 1].t * 1000 + QUARTER >= end && qs.every((q) => q.mm !== null);
-  if (covered) return { value: qs.some((q) => q.mm >= qmm), until: until(w, qs[0].t * 1000 + QUARTER) };
-  const cur = hourAt(w.hours, now);
-  if (!cur) return null;
-  const hs = w.hours.filter((h) => h.t * 1000 + HOUR > now && h.t * 1000 < end);
-  if (!hs.length || hs[hs.length - 1].t * 1000 + HOUR < end) return null;
-  return { value: hs.some((h) => wet(h, mm, p)), until: until(w, cur.t * 1000 + HOUR) };
+// The weather from now on in steps {t, end (ms), wet, kind}: the 15-minute steps while they run on without a gap from
+// the one holding now, then the hours after them. Empty when the forecast has nothing for now.
+function timeline(w, now) {
+  const out = [];
+  let end = null;
+  for (const q of w.quarters) {
+    const a = q.t * 1000, b = a + QUARTER;
+    if (b <= now) continue;
+    if (q.mm === null || (end === null ? a > now : a !== end)) break;
+    out.push({ t: a, end: b, wet: q.mm >= RAIN_Q, kind: kindOf(hourAt(w.hours, a)) });
+    end = b;
+  }
+  if (end === null) { const h = hourAt(w.hours, now); if (!h) return out; end = h.t * 1000; }
+  for (const h of w.hours) {
+    const a = h.t * 1000, b = a + HOUR;
+    if (b <= end) continue;
+    if (a > end) break;
+    out.push({ t: end, end: b, wet: wet(h), kind: kindOf(h) });
+    end = b;
+  }
+  return out;
+}
+
+// Spells of rain, snow or hail in a timeline: {from, to (null: still wet where the forecast ends), kind}; hail over
+// snow over rain.
+const RANK = { rain: 0, snow: 1, hail: 2 };
+function spells(tl) {
+  const out = [];
+  let open = null;
+  for (const s of tl) {
+    if (s.wet && !open) { open = { from: s.t, to: null, kind: s.kind }; out.push(open); }
+    else if (s.wet && RANK[s.kind] > RANK[open.kind]) open.kind = s.kind;
+    else if (!s.wet && open) { open.to = s.t; open = null; }
+  }
+  return out;
+}
+
+// Raining now, and the minutes until rain or snow (0 while it is wet; while dry to where the forecast ends, the
+// minutes to that end: "not within").
+function rainFacts(w, now) {
+  if (!fresh(w, now)) return { raining: null, minutes_until_rain: null };
+  const tl = timeline(w, now);
+  if (!tl.length) return { raining: null, minutes_until_rain: null };
+  const cur = tl[0], first = tl.find((s) => s.wet);
+  const mins = first ? Math.max(0, Math.floor((first.t - now) / MIN)) : Math.floor((tl[tl.length - 1].end - now) / MIN);
+  const u = until(w, cur.end);
+  return { raining: { value: cur.wet, until: u }, minutes_until_rain: { value: mins, until: u, dry: !first } };
 }
 
 function hourly(list, w, now, read) {
@@ -152,7 +193,7 @@ function hourly(list, w, now, read) {
   const v = read(h);
   return v === null || v === undefined ? null : { value: v, until: until(w, h.t * 1000 + HOUR) };
 }
-function colderThan(w, now, c) { return hourly(w.hours, w, now, (h) => (h.temp === null ? null : h.temp < c)); }
+function temperature(w, now) { return hourly(w.hours, w, now, (h) => h.temp); }
 function windy(w, now, gust = GUST) { return hourly(w.hours, w, now, (h) => (h.gust === null ? null : h.gust >= gust)); }
 function airQuality(w, now) { return hourly(w.air, w, now, (a) => (a.aqi === null ? null : aqiBand(a.aqi))); }
 function pollenHigh(w, now, type) {
@@ -166,8 +207,8 @@ function factSet(w, now) {
   const out = {};
   for (const id of IDS) out[id] = null;
   if (!w) return out;
-  for (const m of RAIN_MINUTES) out["rain_within_" + m] = rainWithin(w, now, m);
-  for (const c of COLD) out["colder_than_" + c] = colderThan(w, now, c);
+  Object.assign(out, rainFacts(w, now));
+  out.temperature = temperature(w, now);
   out.windy = windy(w, now);
   const a = airQuality(w, now);
   out.air_poor = a && { value: a.value >= 3, until: a.until };
@@ -192,16 +233,16 @@ function merge(w, rain) {
 // Runs are not on the hour: a fact for this hour stays 20 min past its end, so the next run renews it in time.
 function outlast(facts) {
   const out = {};
-  for (const id of Object.keys(facts)) out[id] = facts[id] && { value: facts[id].value, until: facts[id].until + MARGIN };
+  for (const id of Object.keys(facts)) out[id] = facts[id] && Object.assign({}, facts[id], { until: facts[id].until + MARGIN });
   return out;
 }
 
 function hold(facts, holdUntil) {
   if (holdUntil == null) return facts;
   const out = Object.assign({}, facts);
-  for (const m of RAIN_MINUTES) {
-    const f = out["rain_within_" + m];
-    if (f && holdUntil > f.until) out["rain_within_" + m] = { value: f.value, until: holdUntil };
+  for (const id of ["raining", "minutes_until_rain"]) {
+    const f = out[id];
+    if (f && holdUntil > f.until) out[id] = Object.assign({}, f, { until: holdUntil });
   }
   return out;
 }
@@ -211,102 +252,45 @@ function hold(facts, holdUntil) {
 function offOf(w, now) { return w && typeof w.off === "number" ? w.off : -new Date(now).getTimezoneOffset() * 60; }
 function local(ms, off) { const d = new Date(ms + off * 1000); return { hour: d.getUTCHours(), minute: d.getUTCMinutes(), day: d.toISOString().slice(0, 10) }; }
 function atHour(now, hour, off) { return Math.floor((now + off * 1000) / DAY) * DAY - off * 1000 + hour * HOUR; }
-function hhmm(sec, off) { const l = local(sec * 1000, off); return String(l.hour).padStart(2, "0") + ":" + String(l.minute).padStart(2, "0"); }
+function hhmm(ms, off) { const l = local(ms, off); return String(l.hour).padStart(2, "0") + ":" + String(l.minute).padStart(2, "0"); }
+
+// ---- Moments: each spell ahead, for the app to fire the chosen minutes before ----
+
+// The spells starting after now. One key for all spells: the app takes a spell moved by up to 90 min (tolerance) as
+// the same one, so a forecast that shifts a start fires nothing twice.
+function spellMoments(w, now) {
+  if (!w || !fresh(w, now)) return [];
+  return spells(timeline(w, now)).filter((s) => s.from > now).map((s) => {
+    const values = { kind: t(s.kind), start: s.from };
+    if (s.to !== null) values.end = s.to;
+    return { key: "spell", at: s.from, ...(s.to !== null ? { end: s.to } : {}), attrs: { kinds: [s.kind] }, values };
+  });
+}
 
 // ---- Triggers: what happened, for the person's routines (the plugin sends nothing itself) ----
 
-function ahead(w, now) {
-  const cur = hourAt(w.hours, now);
-  return cur ? w.hours.filter((h) => h.t >= cur.t) : null;
+function what(kind) { return t(kind); }
+function clock(ms) { return format.time(ms); }
+function line(s, now) {
+  const isNow = s.from <= now;
+  if (s.to !== null) return isNow ? t("rain_now_until", { what: what(s.kind), to: clock(s.to) }) : t("rain_span", { what: what(s.kind), from: clock(s.from), to: clock(s.to) });
+  return isNow ? t("rain_now", { what: what(s.kind) }) : t("rain_from", { what: what(s.kind), from: clock(s.from) });
 }
-
-function spells(hours, untilSec) {
-  const out = [];
-  let open = null;
-  for (const h of hours) {
-    if (h.t >= untilSec) break;
-    const isWet = wet(h);
-    if (isWet && !open) { open = { from: h.t, to: null, snow: (h.snow ?? 0) > 0 }; out.push(open); }
-    else if (!isWet && open) { open.to = h.t; open = null; }
-  }
-  return out;
-}
-
-function what(snow) { return t(snow ? "snow" : "rain"); }
-function clock(sec) { return format.time(sec * 1000); }
-function line(s, currentSec) {
-  const isNow = s.from <= currentSec;
-  if (s.to !== null) return isNow ? t("rain_now_until", { what: what(s.snow), to: clock(s.to) }) : t("rain_span", { what: what(s.snow), from: clock(s.from), to: clock(s.to) });
-  return isNow ? t("rain_now", { what: what(s.snow) }) : t("rain_from", { what: what(s.snow), from: clock(s.from) });
-}
-function spellText(s, off) { return (s.snow ? "snow " : "rain ") + hhmm(s.from, off) + (s.to !== null ? " to " + hhmm(s.to, off) : " on"); }
+function spellText(s, off) { return s.kind + " " + hhmm(s.from, off) + (s.to !== null ? " to " + hhmm(s.to, off) : " on"); }
 function step(fires, state, note) { return { fires, state, note }; }
 
-// The hours of the spell from [from] on (its wet hours) added to [list]; hours of an earlier day go.
-function mark(hours, from, now, list, off) {
-  const today = local(now, off).day;
-  const kept = (list || []).filter((sec) => local(sec * 1000, off).day >= today);
-  for (const h of hours) {
-    if (h.t < from) continue;
-    if (!wet(h)) break;
-    if (!kept.includes(h.t)) kept.push(h.t);
-  }
-  return kept.sort((a, b) => a - b);
-}
-
-// Rain today, at the morning check time: fired when rain or snow comes before 22:00, with its start and the day's
-// forecast in words ("Rain 14:00 to 17:00"); nothing when dry.
+// Rain today, at a check time: fired when rain or snow comes before 22:00, with its start and the first spell in words
+// ("Rain 14:00 to 17:00"); nothing when dry. Only the hours (as the day's forecast), from the one holding now.
 function morning(w, now, off) {
-  const hours = ahead(w, now);
-  if (!hours) return step([], null, "morning check: forecast does not reach now");
-  const found = spells(hours, atHour(now, DAY_END, off) / 1000);
+  const cur = hourAt(w.hours, now);
+  if (!cur) return step([], null, "morning check: forecast does not reach now");
+  const end = atHour(now, DAY_END, off);
+  const tl = w.hours.filter((h) => h.t >= cur.t && h.t * 1000 < end).map((h) => ({ t: h.t * 1000, end: h.t * 1000 + HOUR, wet: wet(h), kind: kindOf(h) }));
+  const found = spells(tl);
   const s = found[0];
   if (!s) return step([], null, "morning check: dry until " + DAY_END + ":00");
-  const start = Math.max(s.from, hours[0].t);
-  return step([{ id: "rain_today", fields: { start: clock(start), forecast: line(s, hours[0].t) } }], null,
+  return step([{ id: "rain_today", values: { start: Math.max(s.from, cur.t * 1000), forecast: line(s, cur.t * 1000) } }], null,
     "morning check: " + found.length + " spell(s) before " + DAY_END + ":00, first " + spellText(s, off));
-}
-
-// When rain or snow starts within lead minutes: the 15-minute steps when they cover the window, else the hours. A time
-// in ms (now or before: it is wet now), null when dry, undefined when the forecast does not cover it.
-function rainStart(w, now, lead) {
-  const end = now + lead * MIN;
-  const qs = w.quarters.filter((q) => q.t * 1000 + QUARTER > now && q.t * 1000 < end);
-  const covered = qs.length > 0 && qs[0].t * 1000 <= now && qs[qs.length - 1].t * 1000 + QUARTER >= end && qs.every((q) => q.mm !== null);
-  if (covered) { const q = qs.find((x) => x.mm >= RAIN_Q); return q ? q.t * 1000 : null; }
-  const hs = w.hours.filter((h) => h.t * 1000 + HOUR > now && h.t * 1000 < end);
-  if (!hs.length || hs[0].t * 1000 > now || hs[hs.length - 1].t * 1000 + HOUR < end) return undefined;
-  const h = hs.find((x) => wet(x));
-  // A wet 15-minute step before the hour's: the steps say it sooner (a 2 h window starting 13:45, not 14:00).
-  const q = w.quarters.find((x) => x.t * 1000 + QUARTER > now && x.t * 1000 < end && x.mm !== null && x.mm >= RAIN_Q);
-  if (q && (!h || q.t < h.t)) return q.t * 1000;
-  return h ? h.t * 1000 : null;
-}
-
-// Rain starts within N min (rain_starts_<N>, one trigger per N of START_MINUTES): fired once per spell for each N,
-// while it is dry now, with the start as a clock time. A spell is the wet hours from the one it starts in.
-function startsStep(w, now, state, off) {
-  const hours = fresh(w, now) ? ahead(w, now) : null;
-  if (!hours) return step([], state, "rain starts: no fresh forecast for now");
-  const told = Object.assign({}, state.starts);
-  const fires = [], notes = [];
-  for (const lead of START_MINUTES) {
-    const start = rainStart(w, now, lead);
-    if (start === undefined) { notes.push(lead + " not covered"); continue; }
-    if (start === null) { notes.push(lead + " dry"); continue; }
-    if (start <= now) { notes.push(lead + " wet now"); continue; }
-    const h = hours.find((x) => x.t * 1000 <= start && start < x.t * 1000 + HOUR);
-    const from = h ? h.t : Math.floor(start / HOUR) * 3600;
-    const list = told[lead] || [];
-    if (list.includes(from)) { notes.push(lead + " already fired"); continue; }
-    // A spell of the 15-minute steps may start in an hour that is dry by the hours: the hours' spell after it is the same.
-    let marked = h && wet(h) ? mark(hours, from, now, list, off) : mark(hours, from + 3600, now, list, off);
-    if (!marked.includes(from)) marked = marked.concat(from).sort((x, y) => x - y);
-    told[lead] = marked;
-    fires.push({ id: "rain_starts_" + lead, fields: { start: clock(start / 1000) } });
-    notes.push(lead + " fired, " + (h && (h.snow ?? 0) > 0 ? "snow" : "rain") + " at " + hhmm(start / 1000, off));
-  }
-  return step(fires, Object.assign({}, state, { starts: told }), "rain starts within: " + notes.join(", "));
 }
 
 // ---- Pollen and air quality: once a day each, about the rest of the day ----
@@ -325,7 +309,7 @@ function restWhy(now, off) {
   return h < NOTES_FIRST || h >= DAY_END ? "outside " + NOTES_FIRST + ":00 to " + DAY_END + ":00" : "no air data for now";
 }
 
-// Pollen high today: fired once a day with the kinds ("birch, grass").
+// Pollen high today: fired once a day, tagged with the high kinds, the kinds in words ("birch, grass").
 function pollenStep(w, now, state, off) {
   const day = local(now, off).day;
   if (state.pollenDay === day) return step([], state, "pollen: already fired today");
@@ -337,7 +321,7 @@ function pollenStep(w, now, state, off) {
     if (vals.length && pollenHighValue(k, Math.max(...vals))) high.push([k, Math.max(...vals)]);
   }
   if (!high.length) return step([], state, "pollen: not high today");
-  return step([{ id: "pollen_high_today", fields: { types: high.map((h) => t("pollen_" + h[0])).join(", ") } }],
+  return step([{ id: "pollen_high_today", key: day, attrs: { kinds: high.map((h) => h[0]) }, values: { types: high.map((h) => t("pollen_" + h[0])).join(", ") } }],
     Object.assign({}, state, { pollenDay: day }), "pollen: high " + high.map((h) => h[0] + " " + Math.trunc(h[1])).join(", "));
 }
 
@@ -352,16 +336,28 @@ function airStep(w, now, state, off) {
   const max = Math.max(...vals), band = aqiBand(max);
   const note = "air quality: " + AQI[band] + " (AQI " + Math.trunc(max) + ")";
   if (band < 3) return step([], state, note);
-  return step([{ id: "air_poor_today", fields: { level: t(band === 4 ? "level_very_poor" : "level_poor") } }], Object.assign({}, state, { airDay: day }), note);
+  return step([{ id: "air_poor_today", key: day, values: { level: t(band === 4 ? "level_very_poor" : "level_poor") } }], Object.assign({}, state, { airDay: day }), note);
 }
 
 // ---- Schedule ----
 
 function hourlyDue(last, now) { return last == null || now < last || now - last >= HOURLY_GAP; }
 function minutesOf(text) { const m = /^(\d{1,2}):(\d{2})$/.exec(String(text || "")); return m ? Number(m[1]) * 60 + Number(m[2]) : 8 * 60; }
-function morningDue(morningMin, run, now, off) {
+function morningDue(morningMin, lastDay, now, off) {
   const l = local(now, off), m = l.hour * 60 + l.minute;
-  return run.morningDay !== l.day && m >= morningMin && m < morningMin + MORNING_LATE;
+  return lastDay !== l.day && m >= morningMin && m < morningMin + MORNING_LATE;
+}
+
+// The check times of Rain today that routines which are on use ("HH:MM"; 08:00 when not set).
+function checkTimes() {
+  let uses;
+  try { uses = routines.uses("rain_today") || []; } catch (e) { return []; }
+  const out = [];
+  for (const a of uses) {
+    const v = a && /^\d{1,2}:\d{2}$/.test(String(a.at)) ? String(a.at).padStart(5, "0") : "08:00";
+    if (!out.includes(v)) out.push(v);
+  }
+  return out.sort();
 }
 
 // ---- Loading: the kept forecast, asked again when an hour old or after a move ----
@@ -444,14 +440,29 @@ async function rainCheck(point, mainAt, now) {
 
 // ---- Wiring ----
 
-function defaultState() { return { starts: {}, pollenDay: null, airDay: null }; }
+function defaultState() { return { pollenDay: null, airDay: null }; }
 function getState() { return Object.assign(defaultState(), get("state", {})); }
 
 // Each fire runs the person's routines on it; the plugin itself sends nothing to the watch.
 function fire(list) {
   for (const f of list) {
-    try { triggers.fire(f.id, f.fields); } catch (e) { log("trigger " + f.id + " refused: " + (e && e.message)); }
+    const e = { key: f.key, values: f.values };
+    if (f.attrs) e.attrs = f.attrs;
+    try { triggers.fire(f.id, e); } catch (x) { log("trigger " + f.id + " refused: " + (x && x.message)); }
   }
+}
+
+// The moments, given again only when they changed (and after a start: the app may have none).
+let published = false;
+function publishMoments(list) {
+  const text = JSON.stringify(list);
+  if (published && get("pub", null) === text) return;
+  try {
+    moments.publish("precipitation", list);
+    storage.set("pub", text);
+    published = true;
+    log("moments: " + list.length + " spell(s) ahead");
+  } catch (e) { log("moments refused: " + (e && e.message)); }
 }
 
 // "held": [value, until] by id. The first run after a start sets every one (the app may have dropped them).
@@ -479,44 +490,57 @@ function flushSets() {
     delete toSet[id];
     const now = Date.now();
     if (f && f.until <= now) continue;
-    if (f) conditions.set(id, f.value, { validMinutes: Math.min(10080, Math.max(1, Math.ceil((f.until - now) / MIN))) });
-    else conditions.set(id, null);
+    try {
+      if (f) facts.set(id, f.value, { validMinutes: Math.min(10080, Math.max(1, Math.ceil((f.until - now) / MIN))) });
+      else facts.set(id, null);
+    } catch (e) { log("fact " + id + " not set: " + (e && e.message)); }
     held[id] = f ? [f.value, f.until] : null;
     done++;
   }
   storage.set("held", held);
   if (!Object.keys(toSet).length) return;
-  try { after(SET_DELAY, flushSets); flushing = true; } catch (e) { log("conditions: " + Object.keys(toSet).length + " left for the next run (" + e.message + ")"); toSet = {}; }
+  try { after(SET_DELAY, flushSets); flushing = true; } catch (e) { log("facts: " + Object.keys(toSet).length + " left for the next run (" + e.message + ")"); toSet = {}; }
 }
 
-function publish(facts, now) {
+function shown(id, v) { return v === null ? "unknown" : id === "temperature" ? "set" : id === "minutes_until_rain" ? v + " min" : v ? "yes" : "no"; }
+
+function publish(f, now) {
   const before = get("facts", {});
   const held = started ? get("held", {}) : {};
   started = true;
   const values = {};
   const changed = [];
   for (const id of IDS) {
-    const f = facts[id];
-    const v = f ? f.value : null;
+    const x = f[id];
+    const v = x ? x.value : null;
     values[id] = v;
-    if (needsSet(held[id], f, now)) toSet[id] = f;
+    if (needsSet(held[id], x, now)) toSet[id] = x;
     else delete toSet[id];
-    if (before[id] !== v) changed.push(id + " " + (v === true ? "yes" : v === false ? "no" : "unknown"));
+    // The minutes count down every run: only a change between rain and no rain is logged.
+    const was = before[id];
+    const moved = id === "minutes_until_rain" ? (was === null || was === undefined) !== (v === null) : id === "temperature" ? (was == null) !== (v === null) : was !== v;
+    if (moved) changed.push(id + " " + shown(id, v));
   }
   storage.set("facts", values);
-  if (changed.length) log("conditions: " + changed.join(", "));
+  if (changed.length) log("facts: " + changed.join(", "));
   if (!flushing) flushSets();
 }
 
 function yesNo(f) { return f ? t(f.value ? "yes" : "no") : t("unknown"); }
+function rainText(f) {
+  if (!f) return t("unknown");
+  if (f.dry) return t("ui_rain_none", { h: Math.floor(f.value / 60) });
+  return f.value <= 0 ? t("ui_now") : t("ui_rain_in", { n: f.value });
+}
 
-function show(w, facts, trouble, now) {
+function show(w, f, trouble, now) {
   const blocks = [];
   const h = w ? hourAt(w.hours, now) : null;
   if (h && h.temp !== null) blocks.push({ type: "value", label: t("ui_now"), value: format.temperature(h.temp, 0), sub: t("ui_updated", { time: format.time(w.at) }) });
   if (trouble) blocks.push({ type: "note", text: t(trouble), tone: "warn" });
-  const rows = ["rain_within_15", "rain_within_30", "rain_within_60", "colder_than_0", "colder_than_5", "colder_than_10", "windy", "air_poor", "pollen_high"];
-  blocks.push({ type: "list", label: t("ui_conditions"), items: rows.map((id) => ({ title: t("c_" + id), trailing: yesNo(facts[id]) })) });
+  const items = [{ title: t("c_raining"), trailing: yesNo(f.raining) }, { title: t("ui_rain_next"), trailing: rainText(f.minutes_until_rain) }];
+  for (const id of ["windy", "air_poor", "pollen_high"]) items.push({ title: t("c_" + id), trailing: yesNo(f[id]) });
+  blocks.push({ type: "list", label: t("ui_conditions"), items });
   blocks.push({ type: "note", text: t("ui_credit") });
   try { ui.show(blocks, { today: false }); } catch (e) { log("page not shown: " + e.message); }
 }
@@ -533,32 +557,28 @@ async function tick(why) {
   const w = merge(l.w, r.data || shared("rain"));
   const asked = w ? latest(r.data && km(r.data, w) <= MOVE_KM ? r.data.at : null, w.at) : null;
   const holdUntil = asked != null && validUntil(asked) > now ? validUntil(asked) : null;
-  const facts = hold(outlast(factSet(w, now)), holdUntil);
-  publish(facts, now);
+  const f = hold(outlast(factSet(w, now)), holdUntil);
+  publish(f, now);
+  if (w) publishMoments(spellMoments(w, now));
   const trouble = l.kind === "no_location" ? "ui_no_location" : l.kind === "rate_limited" ? "ui_rate_limited" : l.kind === "failed" && !l.w ? "ui_failed" : null;
-  show(w, facts, trouble, now);
+  show(w, f, trouble, now);
 
-  const run = Object.assign({ lastHourly: null, morningDay: null }, get("run", {}));
+  const run = Object.assign({ lastHourly: null, morning: {} }, get("run", {}));
   const off = offOf(w, now);
   const out = [];
-  if (morningDue(minutesOf(settings.morning), run, now, off)) {
-    if (w) {
-      const s = morning(w, now, off);
-      log(s.note + (s.fires.length ? " -> rain_today" : ""));
-      out.push(...s.fires);
-      run.morningDay = local(now, off).day;
-    } else log("morning check skipped, no forecast (" + why + ")");
+  for (const time of checkTimes()) {
+    if (!morningDue(minutesOf(time), run.morning[time], now, off)) continue;
+    if (!w) { log("morning check " + time + " skipped, no forecast (" + why + ")"); continue; }
+    const s = morning(w, now, off);
+    const day = local(now, off).day;
+    log(s.note + " (" + time + ")" + (s.fires.length ? " -> rain_today" : ""));
+    for (const x of s.fires) out.push(Object.assign(x, { key: day + "@" + time, attrs: { at: [time] } }));
+    run.morning[time] = day;
   }
   let state = getState();
-  if (w) {
-    const s = startsStep(w, now, state, off);
-    log(s.note);
-    state = s.state;
-    out.push(...s.fires);
-  }
   if (w && hourlyDue(run.lastHourly, now)) {
-    for (const f of [pollenStep, airStep]) {
-      const s = f(w, now, state, off);
+    for (const fn of [pollenStep, airStep]) {
+      const s = fn(w, now, state, off);
       log(s.note + (s.fires.length ? " -> " + s.fires.map((x) => x.id).join(", ") : ""));
       state = s.state;
       out.push(...s.fires);
@@ -580,5 +600,4 @@ function serial(fn) {
 
 every(15, () => serial(() => tick("timer")));
 on("PLUGIN_STARTED", () => serial(() => tick("start")));
-on("SETTINGS_CHANGED", () => serial(() => tick("settings")));
 on("WATCH_CONNECTION_CHANGED", (e) => { if (e && e.fields && e.fields.connected === false) return; return serial(() => tick("watch connected")); });
