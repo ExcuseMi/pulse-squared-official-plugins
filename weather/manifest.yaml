@@ -1,7 +1,7 @@
 # Weather for your routines, from Open-Meteo (free, no account): moments, triggers and conditions, nothing sent by itself.
 id: weather
 name: Weather
-version: 0.2.1
+version: 0.2.2
 # The plugin interface version it was written for.
 spi: 0.5.0
 description: "Weather for your routines: rain, snow or hail coming (15 min to 3 h before), rain today, pollen high today and poor air today, and conditions (raining, rain within, colder than, windy, poor air, pollen high). It sends nothing to the watch by itself: a routine does. Uses the phone's coarse location (about 5 km) and the free Open-Meteo forecast, no account."
@@ -27,20 +27,20 @@ provides:
     - {id: pollen_high_olive, type: bool, validMinutes: 60}
     - {id: pollen_high_ragweed, type: bool, validMinutes: 60}
   conditions:
-    - {id: raining, fact: raining, name: c_raining, sentence: c_raining_s, notSentence: c_raining_not}
-    - {id: rain_within, fact: rain_at, op: within, name: c_rain_within, sentence: c_rain_within_s, notSentence: c_rain_within_not,
+    - {id: raining, fact: raining, name: c_raining, sentence: c_raining_s, notSentence: c_raining_not, line: c_raining_l, notLine: c_raining_nl}
+    - {id: rain_within, fact: rain_at, op: within, name: c_rain_within, sentence: c_rain_within_s, notSentence: c_rain_within_not, line: c_rain_within_l, notLine: c_rain_within_nl,
        params: [{id: n, type: duration, picks: [15, 30, 60, 120, 180], min: 5, max: 360, default: 15, label: p_within}]}
-    - {id: colder_than, fact: temperature, op: lt, name: c_colder, sentence: c_colder_s, notSentence: c_colder_not,
+    - {id: colder_than, fact: temperature, op: lt, name: c_colder, sentence: c_colder_s, notSentence: c_colder_not, line: c_colder_l, notLine: c_colder_nl,
        params: [{id: n, type: number, min: -30, max: 30, step: 1, default: 5, unit: "°C", label: p_degrees}]}
-    - {id: windy, fact: windy, name: c_windy, sentence: c_windy_s, notSentence: c_windy_not}
-    - {id: air_poor, fact: air_poor, name: c_air_poor, sentence: c_air_poor_s, notSentence: c_air_poor_not}
-    - {id: pollen_high, fact: pollen_high, name: c_pollen_high, sentence: c_pollen_high_s, notSentence: c_pollen_high_not}
-    - {id: pollen_high_alder, fact: pollen_high_alder, name: c_pollen_high_alder, sentence: c_pollen_high_alder_s, notSentence: c_pollen_high_alder_not}
-    - {id: pollen_high_birch, fact: pollen_high_birch, name: c_pollen_high_birch, sentence: c_pollen_high_birch_s, notSentence: c_pollen_high_birch_not}
-    - {id: pollen_high_grass, fact: pollen_high_grass, name: c_pollen_high_grass, sentence: c_pollen_high_grass_s, notSentence: c_pollen_high_grass_not}
-    - {id: pollen_high_mugwort, fact: pollen_high_mugwort, name: c_pollen_high_mugwort, sentence: c_pollen_high_mugwort_s, notSentence: c_pollen_high_mugwort_not}
-    - {id: pollen_high_olive, fact: pollen_high_olive, name: c_pollen_high_olive, sentence: c_pollen_high_olive_s, notSentence: c_pollen_high_olive_not}
-    - {id: pollen_high_ragweed, fact: pollen_high_ragweed, name: c_pollen_high_ragweed, sentence: c_pollen_high_ragweed_s, notSentence: c_pollen_high_ragweed_not}
+    - {id: windy, fact: windy, name: c_windy, sentence: c_windy_s, notSentence: c_windy_not, line: c_windy_l, notLine: c_windy_nl}
+    - {id: air_poor, fact: air_poor, name: c_air_poor, sentence: c_air_poor_s, notSentence: c_air_poor_not, line: c_air_poor_l, notLine: c_air_poor_nl}
+    - {id: pollen_high, fact: pollen_high, name: c_pollen_high, sentence: c_pollen_high_s, notSentence: c_pollen_high_not, line: c_pollen_high_l, notLine: c_pollen_high_nl}
+    - {id: pollen_high_alder, fact: pollen_high_alder, name: c_pollen_high_alder, sentence: c_pollen_high_alder_s, notSentence: c_pollen_high_alder_not, line: c_pollen_high_alder_l, notLine: c_pollen_high_alder_nl}
+    - {id: pollen_high_birch, fact: pollen_high_birch, name: c_pollen_high_birch, sentence: c_pollen_high_birch_s, notSentence: c_pollen_high_birch_not, line: c_pollen_high_birch_l, notLine: c_pollen_high_birch_nl}
+    - {id: pollen_high_grass, fact: pollen_high_grass, name: c_pollen_high_grass, sentence: c_pollen_high_grass_s, notSentence: c_pollen_high_grass_not, line: c_pollen_high_grass_l, notLine: c_pollen_high_grass_nl}
+    - {id: pollen_high_mugwort, fact: pollen_high_mugwort, name: c_pollen_high_mugwort, sentence: c_pollen_high_mugwort_s, notSentence: c_pollen_high_mugwort_not, line: c_pollen_high_mugwort_l, notLine: c_pollen_high_mugwort_nl}
+    - {id: pollen_high_olive, fact: pollen_high_olive, name: c_pollen_high_olive, sentence: c_pollen_high_olive_s, notSentence: c_pollen_high_olive_not, line: c_pollen_high_olive_l, notLine: c_pollen_high_olive_nl}
+    - {id: pollen_high_ragweed, fact: pollen_high_ragweed, name: c_pollen_high_ragweed, sentence: c_pollen_high_ragweed_s, notSentence: c_pollen_high_ragweed_not, line: c_pollen_high_ragweed_l, notLine: c_pollen_high_ragweed_nl}
   moments:
     - id: precipitation
       group: weather
@@ -110,41 +110,65 @@ strings:
     c_raining: "Raining"
     c_raining_s: "it is raining or snowing"
     c_raining_not: "it is dry"
+    c_raining_l: "It is raining or snowing"
+    c_raining_nl: "It is dry"
     c_rain_within: "Rain within"
     c_rain_within_s: "rain or snow comes within {n}"
     c_rain_within_not: "no rain or snow comes within {n}"
+    c_rain_within_l: "Rain or snow comes within {n}"
+    c_rain_within_nl: "No rain or snow within {n}"
     p_within: "Within"
     c_colder: "Colder than"
     c_colder_s: "it is colder than {n}"
     c_colder_not: "it is not colder than {n}"
+    c_colder_l: "It is colder than {n}"
+    c_colder_nl: "It is not colder than {n}"
     p_degrees: "Temperature"
     c_windy: "Windy (gusts from 50 km/h)"
     c_windy_s: "it is windy"
     c_windy_not: "it is not windy"
+    c_windy_l: "It is windy"
+    c_windy_nl: "It is not windy"
     c_air_poor: "Air quality poor or worse"
     c_air_poor_s: "the air quality is poor or worse"
     c_air_poor_not: "the air quality is not poor"
+    c_air_poor_l: "The air quality is poor or worse"
+    c_air_poor_nl: "The air quality is not poor"
     c_pollen_high: "Pollen high (any kind)"
     c_pollen_high_s: "pollen is high"
     c_pollen_high_not: "pollen is not high"
+    c_pollen_high_l: "Pollen is high"
+    c_pollen_high_nl: "Pollen is not high"
     c_pollen_high_alder: "Pollen high: alder"
     c_pollen_high_alder_s: "alder pollen is high"
     c_pollen_high_alder_not: "alder pollen is not high"
+    c_pollen_high_alder_l: "Alder pollen is high"
+    c_pollen_high_alder_nl: "Alder pollen is not high"
     c_pollen_high_birch: "Pollen high: birch"
     c_pollen_high_birch_s: "birch pollen is high"
     c_pollen_high_birch_not: "birch pollen is not high"
+    c_pollen_high_birch_l: "Birch pollen is high"
+    c_pollen_high_birch_nl: "Birch pollen is not high"
     c_pollen_high_grass: "Pollen high: grass"
     c_pollen_high_grass_s: "grass pollen is high"
     c_pollen_high_grass_not: "grass pollen is not high"
+    c_pollen_high_grass_l: "Grass pollen is high"
+    c_pollen_high_grass_nl: "Grass pollen is not high"
     c_pollen_high_mugwort: "Pollen high: mugwort"
     c_pollen_high_mugwort_s: "mugwort pollen is high"
     c_pollen_high_mugwort_not: "mugwort pollen is not high"
+    c_pollen_high_mugwort_l: "Mugwort pollen is high"
+    c_pollen_high_mugwort_nl: "Mugwort pollen is not high"
     c_pollen_high_olive: "Pollen high: olive"
     c_pollen_high_olive_s: "olive pollen is high"
     c_pollen_high_olive_not: "olive pollen is not high"
+    c_pollen_high_olive_l: "Olive pollen is high"
+    c_pollen_high_olive_nl: "Olive pollen is not high"
     c_pollen_high_ragweed: "Pollen high: ragweed"
     c_pollen_high_ragweed_s: "ragweed pollen is high"
     c_pollen_high_ragweed_not: "ragweed pollen is not high"
+    c_pollen_high_ragweed_l: "Ragweed pollen is high"
+    c_pollen_high_ragweed_nl: "Ragweed pollen is not high"
     t_precip: "Rain or snow coming"
     t_precip_s: "If {kinds} starts within {before}"
     k_any: "rain, snow or hail"
@@ -207,41 +231,65 @@ strings:
     c_raining: "Het regent"
     c_raining_s: "het regent of sneeuwt"
     c_raining_not: "het droog is"
+    c_raining_l: "Het regent of sneeuwt"
+    c_raining_nl: "Het is droog"
     c_rain_within: "Regen binnen"
     c_rain_within_s: "er binnen {n} regen of sneeuw komt"
     c_rain_within_not: "er binnen {n} geen regen of sneeuw komt"
+    c_rain_within_l: "Er komt binnen {n} regen of sneeuw"
+    c_rain_within_nl: "Er komt binnen {n} geen regen of sneeuw"
     p_within: "Binnen"
     c_colder: "Kouder dan"
     c_colder_s: "het kouder is dan {n}"
     c_colder_not: "het niet kouder is dan {n}"
+    c_colder_l: "Het is kouder dan {n}"
+    c_colder_nl: "Het is niet kouder dan {n}"
     p_degrees: "Temperatuur"
     c_windy: "Winderig (windstoten vanaf 50 km/u)"
     c_windy_s: "het winderig is"
     c_windy_not: "het niet winderig is"
+    c_windy_l: "Het waait hard"
+    c_windy_nl: "Het waait niet hard"
     c_air_poor: "Luchtkwaliteit slecht of erger"
     c_air_poor_s: "de luchtkwaliteit slecht of erger is"
     c_air_poor_not: "de luchtkwaliteit niet slecht is"
+    c_air_poor_l: "De luchtkwaliteit is slecht of erger"
+    c_air_poor_nl: "De luchtkwaliteit is niet slecht"
     c_pollen_high: "Veel pollen (elke soort)"
     c_pollen_high_s: "er veel pollen is"
     c_pollen_high_not: "er niet veel pollen is"
+    c_pollen_high_l: "Er is veel pollen"
+    c_pollen_high_nl: "Er is niet veel pollen"
     c_pollen_high_alder: "Veel pollen: els"
     c_pollen_high_alder_s: "er veel elzenpollen is"
     c_pollen_high_alder_not: "er niet veel elzenpollen is"
+    c_pollen_high_alder_l: "Er is veel elzenpollen"
+    c_pollen_high_alder_nl: "Er is niet veel elzenpollen"
     c_pollen_high_birch: "Veel pollen: berk"
     c_pollen_high_birch_s: "er veel berkenpollen is"
     c_pollen_high_birch_not: "er niet veel berkenpollen is"
+    c_pollen_high_birch_l: "Er is veel berkenpollen"
+    c_pollen_high_birch_nl: "Er is niet veel berkenpollen"
     c_pollen_high_grass: "Veel pollen: gras"
     c_pollen_high_grass_s: "er veel graspollen is"
     c_pollen_high_grass_not: "er niet veel graspollen is"
+    c_pollen_high_grass_l: "Er is veel graspollen"
+    c_pollen_high_grass_nl: "Er is niet veel graspollen"
     c_pollen_high_mugwort: "Veel pollen: bijvoet"
     c_pollen_high_mugwort_s: "er veel bijvoetpollen is"
     c_pollen_high_mugwort_not: "er niet veel bijvoetpollen is"
+    c_pollen_high_mugwort_l: "Er is veel bijvoetpollen"
+    c_pollen_high_mugwort_nl: "Er is niet veel bijvoetpollen"
     c_pollen_high_olive: "Veel pollen: olijf"
     c_pollen_high_olive_s: "er veel olijfpollen is"
     c_pollen_high_olive_not: "er niet veel olijfpollen is"
+    c_pollen_high_olive_l: "Er is veel olijfpollen"
+    c_pollen_high_olive_nl: "Er is niet veel olijfpollen"
     c_pollen_high_ragweed: "Veel pollen: ambrosia"
     c_pollen_high_ragweed_s: "er veel ambrosiapollen is"
     c_pollen_high_ragweed_not: "er niet veel ambrosiapollen is"
+    c_pollen_high_ragweed_l: "Er is veel ambrosiapollen"
+    c_pollen_high_ragweed_nl: "Er is niet veel ambrosiapollen"
     t_precip: "Regen of sneeuw op komst"
     t_precip_s: "Als {kinds} binnen {before} begint"
     k_any: "regen, sneeuw of hagel"

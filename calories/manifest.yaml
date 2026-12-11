@@ -1,7 +1,7 @@
 # What you ate against what the watch says you burned, per day; entries are the app's food data.
 id: calories
 name: Calories
-version: 0.2.0
+version: 0.2.1
 # The plugin interface version it was written for.
 spi: 0.5.0
 beta: true
@@ -20,7 +20,7 @@ provides:
   facts:
     - {id: entered_today, type: bool, validMinutes: 1440}
   conditions:
-    - {id: entered_today, fact: entered_today, name: c_entered, sentence: c_entered_s, notSentence: c_entered_not}
+    - {id: entered_today, fact: entered_today, name: c_entered, sentence: c_entered_s, notSentence: c_entered_not, line: c_entered_l, notLine: c_entered_nl}
   suggestions:
     - id: remind
       group: health
@@ -93,6 +93,8 @@ strings:
     c_entered: "Food entered today"
     c_entered_s: "food is entered today"
     c_entered_not: "nothing is entered today"
+    c_entered_l: "Food is entered today"
+    c_entered_nl: "Nothing is entered today"
     sg_remind: "Reminder at 20:00"
     sg_remind_about: "A phone notification at 20:00 when nothing is entered that day"
     sg_remind_msg_title: "Calories"
@@ -145,6 +147,8 @@ strings:
     c_entered: "Vandaag eten ingevuld"
     c_entered_s: "er vandaag eten is ingevuld"
     c_entered_not: "er vandaag niets is ingevuld"
+    c_entered_l: "Er is vandaag eten ingevuld"
+    c_entered_nl: "Er is vandaag niets ingevuld"
     sg_remind: "Herinnering om 20:00"
     sg_remind_about: "Een melding op de telefoon om 20:00 als er die dag niets is ingevuld"
     sg_remind_msg_title: "Calorieën"

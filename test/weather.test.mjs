@@ -305,7 +305,7 @@ test("manifest: the moment precipitation as the interface describes it, the rain
   assert.match(MANIFEST, /\{id: before, type: duration, picks: \[15, 30, 60, 120, 180\]/);
   assert.doesNotMatch(MANIFEST, /rain_starts|settings:|how_early|say_dry|watch\.notify|^  sources:/m);
   assert.match(MANIFEST, /^spi: 0\.5\.0$/m);
-  assert.match(MANIFEST, /^version: 0\.2\.1$/m);
+  assert.match(MANIFEST, /^version: 0\.2\.2$/m);
   for (const k of ["any", "rain", "snow", "hail"]) assert.ok(EN["k_" + k] && NL["k_" + k], k);
 });
 
@@ -652,7 +652,7 @@ test("strings: EN and NL have the same keys and placeholders; every key the mani
   for (const [k, v] of Object.entries({ ...EN, ...Object.fromEntries(Object.entries(NL).map(([a, b]) => ["nl." + a, b])) })) {
     assert.ok(!/provider|\bsources?\b|\bfacts?\b|automation|\u2014/i.test(v), k + ": " + v);
   }
-  for (const m of MANIFEST.matchAll(/\b(?:name|sentence|notSentence|label|title|about): (\w+)/g)) if (m[1] !== "Weather" && m[1] !== "Home") assert.ok(m[1] in EN, m[1]);
+  for (const m of MANIFEST.matchAll(/\b(?:name|sentence|notSentence|line|notLine|label|title|about): (\w+)/g)) if (m[1] !== "Weather" && m[1] !== "Home") assert.ok(m[1] in EN, m[1]);
   for (const m of MANIFEST.matchAll(/\b(?:title|text): (sg_\w+)/g)) assert.ok(m[1] in EN, m[1]);
   assert.ok(!/\u2014/.test(code + MANIFEST + fs.readFileSync(new URL("README.md", dir), "utf8")));
 });

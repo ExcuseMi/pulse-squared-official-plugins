@@ -263,12 +263,12 @@ zoned("entered_today: another plugin's food counts; a refused set is logged and 
 
 test("manifest: the fact, its condition and the 20:00 suggestion as a routine; no phone.notify, no reminder setting", () => {
   assert.match(MANIFEST, /facts:\n    - \{id: entered_today, type: bool/);
-  assert.match(MANIFEST, /conditions:\n    - \{id: entered_today, fact: entered_today, name: c_entered, sentence: c_entered_s, notSentence: c_entered_not\}/);
+  assert.match(MANIFEST, /conditions:\n    - \{id: entered_today, fact: entered_today, name: c_entered, sentence: c_entered_s, notSentence: c_entered_not, line: c_entered_l, notLine: c_entered_nl\}/);
   assert.match(MANIFEST, /trigger: \{key: "app:time\/at", args: \{time: "20:00"\}\}\n        conditions: \[\{key: entered_today, not: true\}\]\n        steps: \[\{key: "app:phone\/notify", args: \{title: sg_remind_msg_title, text: sg_remind_msg_text\}\}\]/);
   assert.doesNotMatch(MANIFEST, /phone\.notify|key: reminder|s_reminder/);
   assert.doesNotMatch(code, /phone\.notify|settings\.reminder/);
   assert.match(MANIFEST, /^spi: 0\.5\.0$/m);
-  assert.match(MANIFEST, /^version: 0\.2\.0$/m);
+  assert.match(MANIFEST, /^version: 0\.2\.1$/m);
   for (const k of ["c_entered", "c_entered_s", "c_entered_not", "sg_remind", "sg_remind_about", "sg_remind_msg_title", "sg_remind_msg_text"]) assert.ok(EN[k] && NL[k], k);
 });
 
@@ -349,7 +349,7 @@ zoned("barcode: the product at Open Food Facts, a portion adds its grams; cached
   const h = plugin({ answer: { status: 200, body: PRODUCT } });
   await h.fire("ui:scan", { id: "barcode", value: "8712345678906", format: "ean13" });
   assert.match(h.fetched[0].url, /^https:\/\/world\.openfoodfacts\.org\/api\/v2\/product\/8712345678906\.json/);
-  assert.match(h.fetched[0].agent, /^PulseSquared-calories\/0\.2\.0 \(https:/);
+  assert.match(h.fetched[0].agent, /^PulseSquared-calories\/0\.2\.1 \(https:/);
   assert.equal(h.last().find((b) => b.type === "text").text, "Oat biscuits, Brand A: 450 kcal per 100 g");
   assert.deepEqual([...h.block("portion").options.map((o) => o.label)], ["1 portion (25 g)", "100 g"]);
   await h.fire("ui:choice", { id: "portion", value: "serving" });

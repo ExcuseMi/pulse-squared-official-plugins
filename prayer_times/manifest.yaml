@@ -1,7 +1,7 @@
 # The prayer times of one tradition, worked out on the phone from its location, as moments and conditions for routines.
 id: prayer_times
 name: Prayer times
-version: 0.2.1
+version: 0.2.2
 # The plugin interface version it was written for.
 spi: 0.5.0
 beta: true
@@ -18,8 +18,8 @@ provides:
     - {id: prayer_now, type: bool, validMinutes: 60}
     - {id: next_prayer_at, type: time, validMinutes: 1440}
   conditions:
-    - {id: prayer_now, fact: prayer_now, name: c_now, sentence: c_now_s, notSentence: c_now_not}
-    - {id: next_within, fact: next_prayer_at, op: within, name: c_next, sentence: c_next_s, notSentence: c_next_not,
+    - {id: prayer_now, fact: prayer_now, name: c_now, sentence: c_now_s, notSentence: c_now_not, line: c_now_l, notLine: c_now_nl}
+    - {id: next_within, fact: next_prayer_at, op: within, name: c_next, sentence: c_next_s, notSentence: c_next_not, line: c_next_l, notLine: c_next_nl,
        params: [{id: n, type: duration, picks: [5, 15, 30], min: 1, max: 120, default: 15, label: p_within}]}
   moments:
     - id: prayer
@@ -102,9 +102,13 @@ strings:
     c_now: "Prayer time now"
     c_now_s: "it is prayer time"
     c_now_not: "it is not prayer time"
+    c_now_l: "It is prayer time"
+    c_now_nl: "It is not prayer time"
     c_next: "Next prayer within"
     c_next_s: "the next prayer starts within {n}"
     c_next_not: "no prayer starts within {n}"
+    c_next_l: "The next prayer starts within {n}"
+    c_next_nl: "No prayer starts within {n}"
     p_within: "Within"
     t_prayer: "Prayer time"
     t_prayer_s: "At {prayers}, {before} before"
@@ -225,9 +229,13 @@ strings:
     c_now: "Nu gebedstijd"
     c_now_s: "het gebedstijd is"
     c_now_not: "het geen gebedstijd is"
+    c_now_l: "Het is gebedstijd"
+    c_now_nl: "Het is geen gebedstijd"
     c_next: "Volgend gebed binnen"
     c_next_s: "het volgende gebed binnen {n} begint"
     c_next_not: "er binnen {n} geen gebed begint"
+    c_next_l: "Het volgende gebed begint binnen {n}"
+    c_next_nl: "Er begint binnen {n} geen gebed"
     p_within: "Binnen"
     t_prayer: "Gebedstijd"
     t_prayer_s: "Bij {prayers}, {before} vooraf"

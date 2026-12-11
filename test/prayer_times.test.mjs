@@ -549,10 +549,10 @@ test("texts: EN and NL have the same keys and placeholders, no em dash, none of 
     assert.ok(!/\u2014/.test(v), k);
     assert.ok(!/provider|source|fact|automation|bron|feit|automatisering/i.test(v), k + ": " + v);
   }
-  for (const m of MANIFEST.matchAll(/\b(?:name|sentence|notSentence|label|title|about|text): (\w+)/g)) if (m[1] !== "Prayer") assert.ok(m[1] in EN, m[1]);
+  for (const m of MANIFEST.matchAll(/\b(?:name|sentence|notSentence|line|notLine|label|title|about|text): (\w+)/g)) if (m[1] !== "Prayer") assert.ok(m[1] in EN, m[1]);
   assert.ok(!/\u2014/.test(code + MANIFEST + fs.readFileSync(new URL("README.md", dir), "utf8")));
   assert.match(MANIFEST, /^beta: true$/m);
-  assert.match(MANIFEST, /^version: 0\.2\.1$/m);
+  assert.match(MANIFEST, /^version: 0\.2\.2$/m);
 });
 
 test("a run with the full plan stays well under the app's 200 ms", () => {
