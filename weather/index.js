@@ -1,9 +1,9 @@
-// Weather from Open-Meteo (no account): conditions, the trigger "Rain starts soon", Rain ahead and Pollen and air
-// quality messages. A port of the app's built-in weather; the README lists where it differs. A run (every 15 min, on
-// start, a changed setting, the watch connecting): the forecast at most hourly (sooner after a move over 5 km, never
+// Weather from Open-Meteo (no account): conditions and triggers for the person's routines (rain starts within N min,
+// rain today, pollen high today, air poor today); it sends nothing to the watch itself. The README lists the details.
+// A run (every 15 min, on start, a changed setting, the watch connecting): the forecast at most hourly (sooner after a move over 5 km, never
 // twice in 10 min), the rain steps once per quarter. Only the phone's coarse location (0.05 degree), never logged.
 // storage.shared (all watches, so one fetch): "w" the forecast, "tried", "rain" the rain steps, "backoff". storage (per
-// watch): "state" what was told, "run" the schedule, "facts" the last values, "held" what the app was given.
+// watch): "state" what was fired, "run" the schedule, "facts" the last values, "held" what the app was given.
 
 const FORECAST = "https://api.open-meteo.com/v1/forecast";
 const AIR = "https://air-quality-api.open-meteo.com/v1/air-quality";
@@ -20,8 +20,9 @@ const FORECAST_HOURS = 30, AIR_HOURS = 24;
 // changed ones and those running out within RESET, at most SETS a call and for SET_MS, the rest a second later.
 const RESET = 25 * MIN, SETS = 4, SET_MS = 50, SET_DELAY = 1000;
 const RAIN_MM = 0.2, RAIN_P = 60, RAIN_Q = 0.1, GUST = 50;
-const RAIN_MINUTES = [15, 30, 60], COLD = [0, 5, 10];
-const DAY_END = 22, DAY_FIRST = 8, DAY_LAST = 21, NOTES_FIRST = 7, LEAVE_HOURS = 12, LEAVE_GAP = 30 * MIN;
+// Rain within N min as a condition (rain_within_<N>), and rain starts within N min as a trigger (rain_starts_<N>).
+const RAIN_MINUTES = [15, 30, 60, 120, 180], START_MINUTES = RAIN_MINUTES, COLD = [0, 5, 10];
+const DAY_END = 22, NOTES_FIRST = 7;
 const MORNING_LATE = 180, HOURLY_GAP = 55 * MIN;
 // European AQI bands: good, fair, moderate, poor, very poor (a value on a border goes to the better band).
 const AQI = ["good", "fair", "moderate", "poor", "very poor"];
@@ -212,10 +213,7 @@ function local(ms, off) { const d = new Date(ms + off * 1000); return { hour: d.
 function atHour(now, hour, off) { return Math.floor((now + off * 1000) / DAY) * DAY - off * 1000 + hour * HOUR; }
 function hhmm(sec, off) { const l = local(sec * 1000, off); return String(l.hour).padStart(2, "0") + ":" + String(l.minute).padStart(2, "0"); }
 
-// How early (setting how_early, "15 min", "30 min" or "60 min"): when rain soon is told and the trigger fires.
-function howEarly() { const m = parseInt(settings.how_early, 10); return RAIN_MINUTES.includes(m) ? m : 60; }
-
-// ---- Rain ahead (the app's RainAhead, from the rain_ahead plugin) ----
+// ---- Triggers: what happened, for the person's routines (the plugin sends nothing itself) ----
 
 function ahead(w, now) {
   const cur = hourAt(w.hours, now);
@@ -236,42 +234,36 @@ function spells(hours, untilSec) {
 
 function what(snow) { return t(snow ? "snow" : "rain"); }
 function clock(sec) { return format.time(sec * 1000); }
-function line(s, currentSec, withEnd) {
+function line(s, currentSec) {
   const isNow = s.from <= currentSec;
-  if (withEnd && s.to !== null) return isNow ? t("rain_now_until", { what: what(s.snow), to: clock(s.to) }) : t("rain_span", { what: what(s.snow), from: clock(s.from), to: clock(s.to) });
+  if (s.to !== null) return isNow ? t("rain_now_until", { what: what(s.snow), to: clock(s.to) }) : t("rain_span", { what: what(s.snow), from: clock(s.from), to: clock(s.to) });
   return isNow ? t("rain_now", { what: what(s.snow) }) : t("rain_from", { what: what(s.snow), from: clock(s.from) });
 }
 function spellText(s, off) { return (s.snow ? "snow " : "rain ") + hhmm(s.from, off) + (s.to !== null ? " to " + hhmm(s.to, off) : " on"); }
-function rainMsg(text, key, deadline, reason) {
-  return { source: "rain_ahead", title: t("title"), text, key: "rain_ahead:" + key, deadline, reason };
-}
-function step(messages, state, note) { return { messages, state, note }; }
+function step(fires, state, note) { return { fires, state, note }; }
 
-function mark(hours, s, now, state, off) {
+// The hours of the spell from [from] on (its wet hours) added to [list]; hours of an earlier day go.
+function mark(hours, from, now, list, off) {
   const today = local(now, off).day;
-  const kept = state.announced.filter((sec) => local(sec * 1000, off).day >= today);
+  const kept = (list || []).filter((sec) => local(sec * 1000, off).day >= today);
   for (const h of hours) {
-    if (h.t < s.from) continue;
+    if (h.t < from) continue;
     if (!wet(h)) break;
     if (!kept.includes(h.t)) kept.push(h.t);
   }
-  return Object.assign({}, state, { announced: kept.sort((a, b) => a - b) });
+  return kept.sort((a, b) => a - b);
 }
 
-function morning(w, now, state, sayDry, off) {
+// Rain today, at the morning check time: fired when rain or snow comes before 22:00, with its start and the day's
+// forecast in words ("Rain 14:00 to 17:00"); nothing when dry.
+function morning(w, now, off) {
   const hours = ahead(w, now);
-  if (!hours) return step([], state, "morning check: forecast does not reach now");
-  const dayEnd = atHour(now, DAY_END, off);
-  const found = spells(hours, dayEnd / 1000);
+  if (!hours) return step([], null, "morning check: forecast does not reach now");
+  const found = spells(hours, atHour(now, DAY_END, off) / 1000);
   const s = found[0];
-  const day = local(now, off).day;
-  if (!s) {
-    if (!sayDry) return step([], state, "morning check: dry until " + DAY_END + ":00, not told");
-    return step([rainMsg(t("dry"), "morning:" + day, dayEnd, t("reason_morning"))], state, "morning check: dry all day");
-  }
-  const isNow = s.from <= hours[0].t;
-  const deadline = isNow ? (s.to ?? hours[0].t + 3600) : s.from;
-  return step([rainMsg(line(s, hours[0].t, true), "morning:" + day, deadline * 1000, t("reason_morning"))], state,
+  if (!s) return step([], null, "morning check: dry until " + DAY_END + ":00");
+  const start = Math.max(s.from, hours[0].t);
+  return step([{ id: "rain_today", fields: { start: clock(start), forecast: line(s, hours[0].t) } }], null,
     "morning check: " + found.length + " spell(s) before " + DAY_END + ":00, first " + spellText(s, off));
 }
 
@@ -285,47 +277,39 @@ function rainStart(w, now, lead) {
   const hs = w.hours.filter((h) => h.t * 1000 + HOUR > now && h.t * 1000 < end);
   if (!hs.length || hs[0].t * 1000 > now || hs[hs.length - 1].t * 1000 + HOUR < end) return undefined;
   const h = hs.find((x) => wet(x));
+  // A wet 15-minute step before the hour's: the steps say it sooner (a 2 h window starting 13:45, not 14:00).
+  const q = w.quarters.find((x) => x.t * 1000 + QUARTER > now && x.t * 1000 < end && x.mm !== null && x.mm >= RAIN_Q);
+  if (q && (!h || q.t < h.t)) return q.t * 1000;
   return h ? h.t * 1000 : null;
 }
 
-// Rain soon: rain or snow starting within How early (15, 30 or 60 min) between 08:00 and 21:59, dry now;
-// once per spell (the hours from the one it starts in, as the morning and leaving checks mark them).
-function soonStep(w, now, state, off, lead) {
-  const l = local(now, off);
-  if (l.hour < DAY_FIRST || l.hour > DAY_LAST) return step([], state, "rain soon: outside " + DAY_FIRST + ":00 to " + DAY_LAST + ":59");
+// Rain starts within N min (rain_starts_<N>, one trigger per N of START_MINUTES): fired once per spell for each N,
+// while it is dry now, with the start as a clock time. A spell is the wet hours from the one it starts in.
+function startsStep(w, now, state, off) {
   const hours = fresh(w, now) ? ahead(w, now) : null;
-  if (!hours) return step([], state, "rain soon: no fresh forecast for now");
-  const start = rainStart(w, now, lead);
-  if (start === undefined) return step([], state, "rain soon: forecast does not cover the next " + lead + " min");
-  if (start === null) return step([], state, "rain soon: dry for the next " + lead + " min");
-  if (start <= now) return step([], state, "rain soon: wet now");
-  const h = hours.find((x) => x.t * 1000 <= start && start < x.t * 1000 + HOUR);
-  const from = h ? h.t : Math.floor(start / HOUR) * 3600;
-  if (state.announced.includes(from)) return step([], state, "rain soon: spell at " + hhmm(from, off) + " already told");
-  const snow = !!h && (h.snow ?? 0) > 0;
-  const minutes = Math.max(1, Math.ceil((start - now) / MIN));
-  // A spell of the 15-minute steps may start in an hour that is dry by the hours: the hours' spell after it is the same.
-  let marked = mark(hours, { from: from + 3600 }, now, mark(hours, { from }, now, state, off), off);
-  if (h && wet(h)) marked = mark(hours, { from }, now, state, off);
-  if (!marked.announced.includes(from)) marked = Object.assign({}, marked, { announced: marked.announced.concat(from).sort((x, y) => x - y) });
-  // A clock time, not "in N min": the message may reach the watch later, or be read later, and stays right.
-  return step([rainMsg(t("rain_soon", { what: what(snow), at: clock(start / 1000) }), "spell:" + from, start, t("reason_soon", { minutes: lead }))],
-    marked, "rain soon: " + (snow ? "snow" : "rain") + " at " + hhmm(start / 1000, off) + ", in " + minutes + " min (how early " + lead + ")");
+  if (!hours) return step([], state, "rain starts: no fresh forecast for now");
+  const told = Object.assign({}, state.starts);
+  const fires = [], notes = [];
+  for (const lead of START_MINUTES) {
+    const start = rainStart(w, now, lead);
+    if (start === undefined) { notes.push(lead + " not covered"); continue; }
+    if (start === null) { notes.push(lead + " dry"); continue; }
+    if (start <= now) { notes.push(lead + " wet now"); continue; }
+    const h = hours.find((x) => x.t * 1000 <= start && start < x.t * 1000 + HOUR);
+    const from = h ? h.t : Math.floor(start / HOUR) * 3600;
+    const list = told[lead] || [];
+    if (list.includes(from)) { notes.push(lead + " already fired"); continue; }
+    // A spell of the 15-minute steps may start in an hour that is dry by the hours: the hours' spell after it is the same.
+    let marked = h && wet(h) ? mark(hours, from, now, list, off) : mark(hours, from + 3600, now, list, off);
+    if (!marked.includes(from)) marked = marked.concat(from).sort((x, y) => x - y);
+    told[lead] = marked;
+    fires.push({ id: "rain_starts_" + lead, fields: { start: clock(start / 1000) } });
+    notes.push(lead + " fired, " + (h && (h.snow ?? 0) > 0 ? "snow" : "rain") + " at " + hhmm(start / 1000, off));
+  }
+  return step(fires, Object.assign({}, state, { starts: told }), "rain starts within: " + notes.join(", "));
 }
 
-function leavingStep(w, now, state, why, reason, off) {
-  const last = state.left;
-  if (last != null && now - last >= 0 && now - last < LEAVE_GAP) return step([], state, why + ": checked " + Math.floor((now - last) / MIN) + " min ago, skipped");
-  const hours = w ? ahead(w, now) : null;
-  if (!hours) return step([], state, why + ": no forecast");
-  const left = Object.assign({}, state, { left: now });
-  const s = spells(hours, hours[0].t + LEAVE_HOURS * 3600).find((x) => !state.announced.includes(x.from));
-  if (!s) return step([], left, why + ": no untold rain in the next " + LEAVE_HOURS + " h");
-  const deadline = s.from <= hours[0].t ? (s.to ?? hours[0].t + 3600) : s.from;
-  return step([rainMsg(line(s, hours[0].t, false), "spell:" + s.from, deadline * 1000, reason)], mark(hours, s, now, left, off), why + ": " + spellText(s, off));
-}
-
-// ---- Pollen and air quality (the app's DayNotes): one message a day each, about the rest of the day ----
+// ---- Pollen and air quality: once a day each, about the rest of the day ----
 
 function rest(w, now, off) {
   const h = local(now, off).hour;
@@ -341,9 +325,10 @@ function restWhy(now, off) {
   return h < NOTES_FIRST || h >= DAY_END ? "outside " + NOTES_FIRST + ":00 to " + DAY_END + ":00" : "no air data for now";
 }
 
+// Pollen high today: fired once a day with the kinds ("birch, grass").
 function pollenStep(w, now, state, off) {
   const day = local(now, off).day;
-  if (state.pollenDay === day) return step([], state, "pollen: already told today");
+  if (state.pollenDay === day) return step([], state, "pollen: already fired today");
   const r = rest(w, now, off);
   if (!r) return step([], state, "pollen: " + restWhy(now, off));
   const high = [];
@@ -352,14 +337,14 @@ function pollenStep(w, now, state, off) {
     if (vals.length && pollenHighValue(k, Math.max(...vals))) high.push([k, Math.max(...vals)]);
   }
   if (!high.length) return step([], state, "pollen: not high today");
-  const text = high.length === 1 ? t("pollen_one", { type: t("pollen_one_" + high[0][0]) }) : t("pollen_many", { types: high.map((h) => t("pollen_" + h[0])).join(", ") });
-  const msg = { source: "pollen_air", title: t("pollen_title"), text, key: "pollen:" + day, deadline: atHour(now, DAY_END, off), reason: t("reason_pollen") };
-  return step([msg], Object.assign({}, state, { pollenDay: day }), "pollen: high " + high.map((h) => h[0] + " " + Math.trunc(h[1])).join(", "));
+  return step([{ id: "pollen_high_today", fields: { types: high.map((h) => t("pollen_" + h[0])).join(", ") } }],
+    Object.assign({}, state, { pollenDay: day }), "pollen: high " + high.map((h) => h[0] + " " + Math.trunc(h[1])).join(", "));
 }
 
+// Air quality poor today: fired once a day with the level in words ("poor", "very poor").
 function airStep(w, now, state, off) {
   const day = local(now, off).day;
-  if (state.airDay === day) return step([], state, "air quality: already told today");
+  if (state.airDay === day) return step([], state, "air quality: already fired today");
   const r = rest(w, now, off);
   if (!r) return step([], state, "air quality: " + restWhy(now, off));
   const vals = r.map((a) => a.aqi).filter((v) => v !== null);
@@ -367,8 +352,7 @@ function airStep(w, now, state, off) {
   const max = Math.max(...vals), band = aqiBand(max);
   const note = "air quality: " + AQI[band] + " (AQI " + Math.trunc(max) + ")";
   if (band < 3) return step([], state, note);
-  const msg = { source: "pollen_air", title: t("air_title"), text: t(band === 4 ? "air_very_poor" : "air_poor"), key: "air_quality:" + day, deadline: atHour(now, DAY_END, off), reason: t("reason_air") };
-  return step([msg], Object.assign({}, state, { airDay: day }), note);
+  return step([{ id: "air_poor_today", fields: { level: t(band === 4 ? "level_very_poor" : "level_poor") } }], Object.assign({}, state, { airDay: day }), note);
 }
 
 // ---- Schedule ----
@@ -460,17 +444,13 @@ async function rainCheck(point, mainAt, now) {
 
 // ---- Wiring ----
 
-function sourceOn(id) {
-  try { const s = sources.setup(id); return !s || s.on !== false; } catch (e) { return true; }
-}
-
-function defaultState() { return { announced: [], left: null, pollenDay: null, airDay: null }; }
+function defaultState() { return { starts: {}, pollenDay: null, airDay: null }; }
 function getState() { return Object.assign(defaultState(), get("state", {})); }
 
-function send(messages) {
-  for (const m of messages) {
-    if (!sourceOn(m.source)) { log("message " + m.key + " not sent, " + m.source + " is off"); continue; }
-    watch.notify(m.title, m.text, { source: m.source, key: m.key, deadline: m.deadline, reason: m.reason, app: t("app") });
+// Each fire runs the person's routines on it; the plugin itself sends nothing to the watch.
+function fire(list) {
+  for (const f of list) {
+    try { triggers.fire(f.id, f.fields); } catch (e) { log("trigger " + f.id + " refused: " + (e && e.message)); }
   }
 }
 
@@ -525,11 +505,6 @@ function publish(facts, now) {
   }
   storage.set("facts", values);
   if (changed.length) log("conditions: " + changed.join(", "));
-  const lead = howEarly(), id = "rain_within_" + lead;
-  if (values[id] === true && before[id] !== true) {
-    triggers.fire("rain_soon");
-    log("trigger rain_soon: rain within " + lead + " min");
-  }
   if (!flushing) flushSets();
 }
 
@@ -563,59 +538,39 @@ async function tick(why) {
   const trouble = l.kind === "no_location" ? "ui_no_location" : l.kind === "rate_limited" ? "ui_rate_limited" : l.kind === "failed" && !l.w ? "ui_failed" : null;
   show(w, facts, trouble, now);
 
-  const rainOn = sourceOn("rain_ahead"), airOn = sourceOn("pollen_air");
-  if (!rainOn && !airOn) return;
   const run = Object.assign({ lastHourly: null, morningDay: null }, get("run", {}));
   const off = offOf(w, now);
   const out = [];
-  if (rainOn && morningDue(minutesOf(settings.morning), run, now, off)) {
+  if (morningDue(minutesOf(settings.morning), run, now, off)) {
     if (w) {
-      const s = morning(w, now, getState(), settings.say_dry === true, off);
-      log(s.note);
-      storage.set("state", s.state);
-      out.push(...s.messages);
+      const s = morning(w, now, off);
+      log(s.note + (s.fires.length ? " -> rain_today" : ""));
+      out.push(...s.fires);
       run.morningDay = local(now, off).day;
     } else log("morning check skipped, no forecast (" + why + ")");
   }
-  if (w && rainOn) {
-    const s = soonStep(w, now, getState(), off, howEarly());
-    log(s.note + (s.messages.length ? " -> message " + s.messages[0].key : ""));
-    storage.set("state", s.state);
-    out.push(...s.messages);
+  let state = getState();
+  if (w) {
+    const s = startsStep(w, now, state, off);
+    log(s.note);
+    state = s.state;
+    out.push(...s.fires);
   }
   if (w && hourlyDue(run.lastHourly, now)) {
-    let state = getState();
     for (const f of [pollenStep, airStep]) {
       const s = f(w, now, state, off);
-      log(s.note + (s.messages.length ? " -> " + s.messages.map((m) => "message " + m.key).join(", ") : ""));
+      log(s.note + (s.fires.length ? " -> " + s.fires.map((x) => x.id).join(", ") : ""));
       state = s.state;
-      out.push(...s.messages);
+      out.push(...s.fires);
     }
-    storage.set("state", state);
     run.lastHourly = now;
   }
+  storage.set("state", state);
   storage.set("run", run);
-  send(out);
+  fire(out);
 }
 
-async function leaving(why, reason) {
-  if (!sourceOn("rain_ahead")) return;
-  const now = Date.now();
-  const state = getState();
-  let w = null;
-  // The gap is checked before the network.
-  if (!(state.left != null && now - state.left >= 0 && now - state.left < LEAVE_GAP)) {
-    const l = await load(location(), now);
-    log(loadLine(l, now));
-    w = merge(l.w, shared("rain"));
-  }
-  const s = leavingStep(w, now, state, why, reason, offOf(w, now));
-  log(s.note);
-  storage.set("state", s.state);
-  send(s.messages);
-}
-
-// One run at a time: a leaving check waits for a running tick.
+// One run at a time.
 let queue = Promise.resolve();
 function serial(fn) {
   const p = queue.then(fn).catch((e) => log("error: " + (e && e.message)));
@@ -627,5 +582,3 @@ every(15, () => serial(() => tick("timer")));
 on("PLUGIN_STARTED", () => serial(() => tick("start")));
 on("SETTINGS_CHANGED", () => serial(() => tick("settings")));
 on("WATCH_CONNECTION_CHANGED", (e) => { if (e && e.fields && e.fields.connected === false) return; return serial(() => tick("watch connected")); });
-on("HOME_LEFT", () => serial(() => leaving("left home", t("reason_left_home"))));
-on("AREA_LEFT", () => serial(() => leaving("left an area", t("reason_left_area"))));

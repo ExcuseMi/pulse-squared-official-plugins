@@ -60,7 +60,7 @@ function plugin(opts = {}) {
   }
   const ctx = {
     Date: FakeDate,
-    settings: { morning: "08:00", say_dry: false, how_early: "60 min", ...(opts.settings || {}) },
+    settings: { morning: "08:00", ...(opts.settings || {}) },
     // As JsStorage: the instance's own store and storage.shared, one of all instances (pass the same opts.shared).
     storage: { ...store(h.store), shared: store(h.shared) },
     plugin: Object.freeze({ id: "js:weather", version: /^version: (.+)$/m.exec(MANIFEST)[1], watch: opts.watch ?? null }),
@@ -106,7 +106,7 @@ function weather(fetchedAt = at(9), h = plugin()) {
   return { lat: 45, lon: 10, at: fetchedAt, off: f.off, hours: f.hours, quarters: f.quarters, air: h.ctx.parseAir(AIR) };
 }
 const fact = (value, until) => ({ value, until });
-const emptyState = () => ({ announced: [], left: null, pollenDay: null, airDay: null });
+const emptyState = () => ({ starts: {}, pollenDay: null, airDay: null });
 
 // ---------------- Parity: parsing and requests (OpenMeteoWeatherTest) ----------------
 
@@ -232,7 +232,7 @@ test("parity: the fact set from the fixtures, in the app's order; nothing known 
   assert.equal(f.pollen_high_grass.value, false);
   assert.equal(f.pollen_high_olive, null);
   assert.equal(f.air_poor.value, false);
-  assert.deepEqual(Object.keys(f), ["rain_within_15", "rain_within_30", "rain_within_60", "colder_than_0", "colder_than_5", "colder_than_10",
+  assert.deepEqual(Object.keys(f), ["rain_within_15", "rain_within_30", "rain_within_60", "rain_within_120", "rain_within_180", "colder_than_0", "colder_than_5", "colder_than_10",
     "windy", "air_poor", "pollen_high", "pollen_high_alder", "pollen_high_birch", "pollen_high_grass", "pollen_high_mugwort", "pollen_high_olive", "pollen_high_ragweed"]);
   const morning = ctx.factSet(weather(at(9)), at(9, 20));
   assert.deepEqual([morning.colder_than_0.value, morning.colder_than_5.value, morning.colder_than_10.value], [false, false, true]);
@@ -279,141 +279,97 @@ test("parity: rain check cadence aligned to the quarter; facts held until the ne
   assert.equal(ctx.merge(w, { ...rain, lat: 46 }), w);
 });
 
-// ---------------- Parity: rain ahead (RainAheadTest) ----------------
+// ---------------- Triggers (the former Rain ahead and DayNotes messages) ----------------
 
-test("parity: morning tells the first spell with its end and marks nothing", () => {
+const ids = (st) => [...st.fires].map((f) => f.id);
+
+test("rain today: the first spell's start and words; nothing when dry", () => {
   const { ctx } = plugin();
   const w = weather();
-  const s = ctx.morning(w, at(8), emptyState(), false, OFF);
-  assert.equal(s.messages.length, 1);
-  const m = s.messages[0];
-  assert.equal(m.text, "Rain 14:00 to 17:00");
-  assert.equal(m.title, "Weather");
-  assert.equal(m.key, "rain_ahead:morning:2026-04-14");
-  assert.equal(m.deadline, at(14));
-  assert.equal(m.reason, "morning check");
-  assert.deepEqual(s.state, emptyState());
-  assert.equal(ctx.morning(w, at(14, 30), emptyState(), false, OFF).messages[0].text, "Rain now to 17:00");
-  assert.equal(ctx.morning(w, at(20, 30), emptyState(), false, OFF).messages.length, 0);
-  const dry = ctx.morning(w, at(20, 30), emptyState(), true, OFF).messages[0];
-  assert.equal(dry.text, "Dry all day");
-  assert.equal(dry.deadline, at(22));
+  const s = ctx.morning(w, at(8), OFF);
+  assert.deepEqual(ids(s), ["rain_today"]);
+  assert.deepEqual({ ...s.fires[0].fields }, { start: "14:00", forecast: "Rain 14:00 to 17:00" });
+  const wetNow = ctx.morning(w, at(14, 30), OFF).fires[0].fields;
+  assert.deepEqual({ ...wetNow }, { start: "14:00", forecast: "Rain now to 17:00" });
+  assert.equal(ctx.morning(w, at(20, 30), OFF).fires.length, 0);
 });
 
-test("rain soon: once per spell, within How early, only in the day and while dry", () => {
+test("rain starts within N: once per spell for each N, with the start as a clock time, only while dry", () => {
   const { ctx } = plugin();
   const w = weather(at(13, 10)); // 15-minute steps to 15:00, the first wet one 13:45; the hours wet from 14:00
-  assert.match(ctx.soonStep(w, at(13, 20), emptyState(), OFF, 15).note, /dry for the next 15 min/);
-  const first = ctx.soonStep(w, at(13, 35), emptyState(), OFF, 15);
-  assert.equal(first.messages[0].text, "Rain at 13:45");
-  assert.equal(first.messages[0].key, "rain_ahead:spell:" + hour(13));
-  assert.equal(first.messages[0].deadline, at(13, 45));
-  assert.equal(first.messages[0].reason, "rain within 15 min");
-  assert.deepEqual([...first.state.announced], [hour(13), hour(14), hour(15), hour(16)]);
-  assert.match(ctx.soonStep(w, at(13, 40), first.state, OFF, 15).note, /already told/);
-  assert.equal(ctx.soonStep(w, at(13, 20), emptyState(), OFF, 30).messages[0].text, "Rain at 13:45");
-  assert.equal(ctx.soonStep(w, at(13, 20), emptyState(), OFF, 60).messages[0].reason, "rain within 60 min");
-  assert.match(ctx.soonStep(w, at(14, 10), emptyState(), OFF, 15).note, /wet now/);
-  assert.match(ctx.soonStep(weather(at(9)), at(13, 20), emptyState(), OFF, 60).note, /no fresh forecast/);
-  // Without the 15-minute steps: the hours.
+  const dry = ctx.startsStep(w, at(13, 20), emptyState(), OFF);
+  assert.deepEqual(ids(dry), ["rain_starts_30", "rain_starts_60", "rain_starts_120", "rain_starts_180"]);
+  assert.ok(dry.fires.every((f) => f.fields.start === "13:45"));
+  assert.match(dry.note, /15 dry/);
+  const first = ctx.startsStep(w, at(13, 35), dry.state, OFF);
+  assert.deepEqual(ids(first), ["rain_starts_15"]);
+  assert.equal(first.fires[0].fields.start, "13:45");
+  assert.deepEqual([...first.state.starts[15]], [hour(13), hour(14), hour(15), hour(16)]);
+  assert.equal(ctx.startsStep(w, at(13, 40), first.state, OFF).fires.length, 0);
+  assert.match(ctx.startsStep(w, at(14, 10), emptyState(), OFF).note, /15 wet now/);
+  assert.match(ctx.startsStep(weather(at(9)), at(13, 20), emptyState(), OFF).note, /no fresh forecast/);
+  // Without the 15-minute steps: the hours; the next spell fires again; no time of day is left out.
   const hourly = (fetched) => ({ ...weather(fetched), quarters: [] });
-  const byHour = ctx.soonStep(hourly(at(13)), at(13, 20), emptyState(), OFF, 60);
-  assert.equal(byHour.messages[0].text, "Rain at 14:00");
-  assert.equal(byHour.messages[0].key, "rain_ahead:spell:" + hour(14));
-  assert.deepEqual([...byHour.state.announced], [hour(14), hour(15), hour(16)]);
-  assert.match(ctx.soonStep(hourly(at(13)), at(13, 20), emptyState(), OFF, 15).note, /dry for the next 15 min/);
-  assert.equal(ctx.soonStep(hourly(at(18)), at(18, 10), byHour.state, OFF, 60).messages[0].text, "Rain at 19:00");
-  assert.equal(ctx.soonStep(hourly(at(13)), at(13, 59) + 30000, emptyState(), OFF, 15).messages[0].text, "Rain at 14:00");
-  for (const t of [at(7, 30), at(22, 10)]) assert.match(ctx.soonStep(hourly(t), t, emptyState(), OFF, 60).note, /outside/);
-  const old = { ...emptyState(), announced: [hour(14) - 86400, hour(23) - 86400] };
-  assert.deepEqual([...ctx.soonStep(hourly(at(13)), at(13, 20), old, OFF, 60).state.announced], [hour(14), hour(15), hour(16)]);
+  const byHour = ctx.startsStep(hourly(at(13)), at(13, 20), emptyState(), OFF);
+  assert.deepEqual(ids(byHour), ["rain_starts_60", "rain_starts_120", "rain_starts_180"]);
+  assert.equal(byHour.fires[0].fields.start, "14:00");
+  assert.deepEqual(ids(ctx.startsStep(hourly(at(18)), at(18, 10), byHour.state, OFF)), ["rain_starts_60", "rain_starts_120", "rain_starts_180"]);
+  assert.equal(ctx.startsStep(hourly(at(18)), at(18, 10), byHour.state, OFF).fires[0].fields.start, "19:00");
+  // Spells of an earlier day are forgotten.
+  const old = { ...emptyState(), starts: { 60: [hour(14) - 86400] } };
+  assert.deepEqual([...ctx.startsStep(hourly(at(13)), at(13, 20), old, OFF).state.starts[60]], [hour(14), hour(15), hour(16)]);
 });
 
-test("parity: leaving tells the first untold spell and waits half an hour", () => {
-  const { ctx } = plugin();
-  const w = weather();
-  const first = ctx.leavingStep(w, at(12), emptyState(), "left home", "left home", OFF);
-  assert.equal(first.messages[0].text, "Rain from 14:00");
-  assert.equal(first.messages[0].reason, "left home");
-  assert.equal(first.state.left, at(12));
-  const soon = ctx.leavingStep(w, at(12, 10), first.state, "left an area", "left an area", OFF);
-  assert.equal(soon.messages.length, 0);
-  assert.deepEqual(soon.state, first.state);
-  assert.equal(ctx.leavingStep(w, at(12, 40), first.state, "x", "x", OFF).messages[0].text, "Rain from 19:00");
-  const nudged = ctx.soonStep(weather(at(13, 10)), at(13, 35), emptyState(), OFF, 15).state;
-  const left = ctx.leavingStep(w, at(15, 10), nudged, "x", "x", OFF).messages[0];
-  assert.equal(left.text, "Rain from 19:00");
-  assert.equal(left.key, "rain_ahead:spell:" + hour(19));
-  assert.equal(ctx.leavingStep(w, at(15, 10), emptyState(), "x", "x", OFF).messages[0].text, "Rain now");
-  const none = ctx.leavingStep(null, at(12), emptyState(), "x", "x", OFF);
-  assert.equal(none.messages.length, 0);
-  assert.equal(none.state.left, null);
-  const nothing = ctx.leavingStep(w, at(9, 30, 1), emptyState(), "x", "x", OFF);
-  assert.equal(nothing.messages.length, 0);
-  assert.equal(nothing.state.left, at(9, 30, 1));
-  assert.equal(ctx.leavingStep(w, at(20, 30), emptyState(), "x", "x", OFF).messages[0].text, "Rain from 06:00");
-});
-
-test("parity: snow, Dutch and the 12 hour clock", () => {
-  const { ctx } = plugin();
+test("snow, Dutch and the 12 hour clock", () => {
   const w = weather();
   const snowy = { ...w, hours: w.hours.map((x) => (x.t === hour(14) ? { ...x, snow: 0.4 } : x)) };
-  assert.equal(ctx.morning(snowy, at(8), emptyState(), false, OFF).messages[0].text, "Snow 14:00 to 17:00");
-  const snowyHours = { ...snowy, at: at(13), quarters: [] };
-  assert.equal(ctx.soonStep(snowyHours, at(13, 20), emptyState(), OFF, 60).messages[0].text, "Snow at 14:00");
-  const nl = plugin({ dutch: true }).ctx;
-  assert.equal(nl.morning(w, at(8), emptyState(), false, OFF).messages[0].text, "Regen 14:00 tot 17:00");
-  assert.equal(nl.morning(w, at(8), emptyState(), false, OFF).messages[0].title, "Weer");
-  assert.equal(nl.soonStep({ ...w, at: at(13), quarters: [] }, at(13, 20), emptyState(), OFF, 60).messages[0].text, "Regen om 14:00");
-  const us = plugin({ h12: true }).ctx;
-  assert.equal(us.leavingStep(w, at(12), emptyState(), "x", "x", OFF).messages[0].text, "Rain from 2:00 PM");
+  assert.equal(plugin().ctx.morning(snowy, at(8), OFF).fires[0].fields.forecast, "Snow 14:00 to 17:00");
+  assert.equal(plugin({ dutch: true }).ctx.morning(w, at(8), OFF).fires[0].fields.forecast, "Regen 14:00 tot 17:00");
+  assert.equal(plugin({ h12: true }).ctx.startsStep({ ...w, at: at(13), quarters: [] }, at(13, 20), emptyState(), OFF).fires[0].fields.start, "2:00 PM");
 });
 
-// ---------------- Parity: pollen and air quality (DayNotesTest) ----------------
-
-test("parity: high birch pollen once per day, only the rest of the day", () => {
+test("pollen high today: once per day, only the rest of the day, the kinds in EN and NL", () => {
   const { ctx } = plugin();
   const w = weather();
   const s = ctx.pollenStep(w, at(9, 20), emptyState(), OFF);
-  const m = s.messages[0];
-  assert.equal(m.text, "High birch pollen today");
-  assert.equal(m.title, "Pollen");
-  assert.equal(m.key, "pollen:2026-04-14");
-  assert.equal(m.deadline, at(22));
+  assert.deepEqual(ids(s), ["pollen_high_today"]);
+  assert.equal(s.fires[0].fields.types, "birch");
   assert.equal(s.state.pollenDay, "2026-04-14");
   assert.match(s.note, /birch 142/);
-  assert.equal(ctx.pollenStep(w, at(11), s.state, OFF).messages.length, 0);
-  assert.equal(ctx.pollenStep(w, at(9, 20, 1), s.state, OFF).messages[0].key, "pollen:2026-04-15");
-  for (const t of [at(6, 30), at(20, 10), at(22, 10)]) assert.equal(ctx.pollenStep(w, t, emptyState(), OFF).messages.length, 0);
-  const noAir = ctx.pollenStep({ ...w, air: [] }, at(9), emptyState(), OFF);
-  assert.equal(noAir.messages.length, 0);
-  assert.deepEqual(noAir.state, emptyState());
-});
-
-test("parity: several pollen types in one message, EN and NL", () => {
-  const w = weather();
+  assert.equal(ctx.pollenStep(w, at(11), s.state, OFF).fires.length, 0);
+  assert.equal(ctx.pollenStep(w, at(9, 20, 1), s.state, OFF).fires.length, 1);
+  for (const t of [at(6, 30), at(20, 10), at(22, 10)]) assert.equal(ctx.pollenStep(w, t, emptyState(), OFF).fires.length, 0);
+  assert.equal(ctx.pollenStep({ ...w, air: [] }, at(9), emptyState(), OFF).fires.length, 0);
   const grassy = { ...w, air: w.air.map((a) => ({ ...a, pollen: { ...a.pollen, grass: 62 } })) };
-  assert.equal(plugin().ctx.pollenStep(grassy, at(9), emptyState(), OFF).messages[0].text, "High pollen today: birch, grass");
-  const nl = plugin({ dutch: true }).ctx;
-  assert.equal(nl.pollenStep(grassy, at(9), emptyState(), OFF).messages[0].text, "Veel pollen vandaag: berk, gras");
-  assert.equal(nl.pollenStep(w, at(9), emptyState(), OFF).messages[0].text, "Veel berkenpollen vandaag");
+  assert.equal(ctx.pollenStep(grassy, at(9), emptyState(), OFF).fires[0].fields.types, "birch, grass");
+  assert.equal(plugin({ dutch: true }).ctx.pollenStep(grassy, at(9), emptyState(), OFF).fires[0].fields.types, "berk, gras");
 });
 
-test("parity: air quality: fair says nothing, poor once a day, very poor", () => {
+test("air quality poor today: fair fires nothing, poor once a day, very poor", () => {
   const { ctx } = plugin();
   const w = weather();
   const fair = ctx.airStep(w, at(9), emptyState(), OFF);
-  assert.equal(fair.messages.length, 0);
+  assert.equal(fair.fires.length, 0);
   assert.equal(fair.note, "air quality: fair (AQI 40)");
   const smoggy = { ...w, air: w.air.map((a) => (a.t === START_SEC + 16 * 3600 ? { ...a, aqi: 72 } : a)) };
   const s = ctx.airStep(smoggy, at(9), emptyState(), OFF);
-  assert.equal(s.messages[0].text, "Poor air quality today");
-  assert.equal(s.messages[0].title, "Air quality");
-  assert.equal(s.messages[0].key, "air_quality:2026-04-14");
-  assert.equal(ctx.airStep(smoggy, at(10), s.state, OFF).messages.length, 0);
+  assert.deepEqual(ids(s), ["air_poor_today"]);
+  assert.equal(s.fires[0].fields.level, "poor");
+  assert.equal(ctx.airStep(smoggy, at(10), s.state, OFF).fires.length, 0);
   const worse = { ...w, air: w.air.map((a) => ({ ...a, aqi: 92 })) };
-  assert.equal(ctx.airStep(worse, at(9), emptyState(), OFF).messages[0].text, "Very poor air quality today");
-  assert.equal(plugin({ dutch: true }).ctx.airStep(worse, at(9), emptyState(), OFF).messages[0].text, "Zeer slechte luchtkwaliteit vandaag");
+  assert.equal(plugin({ dutch: true }).ctx.airStep(worse, at(9), emptyState(), OFF).fires[0].fields.level, "zeer slecht");
+});
+
+test("the manifest declares every trigger fired, with its fields, and no message source", () => {
+  assert.doesNotMatch(MANIFEST, /^  sources:/m);
+  assert.doesNotMatch(MANIFEST, /watch\.notify/);
+  for (const m of [15, 30, 60, 120, 180]) assert.match(MANIFEST, new RegExp("- id: rain_starts_" + m + "\\n      name: t_rain_starts_" + m + "\\n[^]*?fields: \\[start\\]"));
+  assert.match(MANIFEST, /- id: rain_today\n[^]*?fields: \[start, forecast\]/);
+  assert.match(MANIFEST, /- id: pollen_high_today\n[^]*?fields: \[types\]/);
+  assert.match(MANIFEST, /- id: air_poor_today\n[^]*?fields: \[level\]/);
+  // A trigger family: the minutes come last in each name, so the app shows one entry with a minutes choice.
+  assert.equal(EN.t_rain_starts_15, "Rain starts within 15 min");
+  assert.equal(NL.t_rain_starts_60, "Regen begint binnen 1 u");
 });
 
 // ---------------- The plugin end to end ----------------
@@ -422,7 +378,7 @@ test("registers a 15 minute timer and its events", () => {
   const h = plugin();
   assert.equal(h.timers.length, 1);
   assert.equal(h.timers[0].m, 15);
-  assert.deepEqual(Object.keys(h.handlers).sort(), ["AREA_LEFT", "HOME_LEFT", "PLUGIN_STARTED", "SETTINGS_CHANGED", "WATCH_CONNECTION_CHANGED"]);
+  assert.deepEqual(Object.keys(h.handlers).sort(), ["PLUGIN_STARTED", "SETTINGS_CHANGED", "WATCH_CONNECTION_CHANGED"]);
   assert.match(MANIFEST, /^spi: 0\.4\.28$/m);
 });
 
@@ -433,12 +389,12 @@ test("PLUGIN_STARTED fetches and draws; SETTINGS_CHANGED runs again from the kep
   assert.equal(h.requests.length, 2);
   assert.equal(h.shown.length, 1);
   h.later(1);
-  await h.event("SETTINGS_CHANGED", { fields: { key: "how_early" } });
+  await h.event("SETTINGS_CHANGED", { fields: { key: "morning" } });
   assert.equal(h.shown.length, 2);
   assert.equal(h.requests.length, 2, "nothing asked again within the hour");
 });
 
-// 0.4.28: two watches, two instances: one forecast for both (storage.shared), rain notices per watch.
+// 0.4.28: two watches, two instances: one forecast for both (storage.shared), triggers per watch.
 test("two instances share the forecast and its backoff; each tells its own watch", async () => {
   const shared = {};
   const route = (url) => ok(url.includes("air-quality") ? AIR : FORECAST);
@@ -448,10 +404,10 @@ test("two instances share the forecast and its backoff; each tells its own watch
   await b.event("PLUGIN_STARTED");
   assert.equal(a.requests.length, 2);
   assert.equal(b.requests.length, 0, "the second instance uses the first one's forecast");
-  assert.equal(b.condSets.length, 15);
+  assert.equal(b.condSets.length, 17);
   assert.ok("w" in shared && "tried" in shared);
   assert.ok(!("w" in a.store) && !("w" in b.store));
-  assert.ok("run" in a.store && "run" in b.store, "the schedule and what was told stay per watch");
+  assert.ok("run" in a.store && "run" in b.store, "the schedule and what was fired stay per watch");
   // A rate limit seen by one makes the other wait too.
   const c = plugin({ now: at(11), shared, route: () => ok("", 429), watch: { id: "w1", address: null, name: "A", model: "DW-H5600" } });
   const d = plugin({ now: at(11, 15), shared, watch: { id: "w2", address: null, name: "B", model: "GBX-100" } });
@@ -467,7 +423,7 @@ test("a tick fetches forecast and air, sets every condition with its validity, s
   assert.equal(h.requests.length, 2);
   assert.ok(h.requests[0].startsWith("https://api.open-meteo.com/v1/forecast?latitude=45&longitude=10&"));
   assert.ok(h.requests[1].startsWith("https://air-quality-api.open-meteo.com/"));
-  assert.equal(h.condSets.length, 15);
+  assert.equal(h.condSets.length, 17);
   assert.deepEqual(h.conditions.colder_than_10, { value: true, validMinutes: 60 });
   // The rain facts hold until the next quarter (09:30) plus 20 min.
   assert.deepEqual(h.conditions.rain_within_30, { value: false, validMinutes: 30 });
@@ -475,8 +431,9 @@ test("a tick fetches forecast and air, sets every condition with its validity, s
   assert.equal(h.shown.length, 1);
   assert.ok(h.shown[0].some((b) => b.type === "list"));
   assert.ok(h.logs.some((l) => l.startsWith("fetched from Open-Meteo (no kept data): 48 h, 24 quarters, air 48 h")));
-  // The hourly run: birch pollen high today; no rain within 60 min (How early's default).
-  assert.deepEqual(h.sent.map((s) => [s.source, s.key, s.app]), [["pollen_air", "pollen:2026-04-14", "Weather"]]);
+  // The hourly run: birch pollen high today; nothing sent to the watch.
+  assert.deepEqual(h.fired.map((f) => f.id), ["pollen_high_today"]);
+  assert.equal(h.sent.length, 0);
 });
 
 test("the cache serves within the hour; the rain check asks once per quarter", async () => {
@@ -495,93 +452,44 @@ test("the cache serves within the hour; the rain check asks once per quarter", a
   assert.equal(h.requests.length, 5);
 });
 
-test("trigger rain_soon fires once when rain within 15 min turns yes (How early 15)", async () => {
-  const h = plugin({ now: at(13, 20), settings: { how_early: "15 min" } });
+test("a tick fires rain starts within 15 min once when the 13:45 quarter turns wet", async () => {
+  const h = plugin({ now: at(13, 20), settings: { morning: "06:00" } });
   h.shared.w = weather(at(13, 10));
   h.shared.tried = at(13, 10);
   h.shared.rain = { lat: 45, lon: 10, at: at(13, 15), quarters: [] };
   await h.tick();
   assert.equal(h.conditions.rain_within_15.value, false);
-  assert.equal(h.fired.length, 0);
+  assert.ok(!h.fired.some((f) => f.id === "rain_starts_15"));
+  assert.ok(h.fired.some((f) => f.id === "rain_starts_30" && f.f.start === "13:45"));
   h.later(15); // 13:35: the 13:45 quarter is wet; the rain check's answer is the same steps
   h.route = () => ok(JSON.stringify({ utc_offset_seconds: 7200, minutely_15: { time: [hour(13) + 1800, hour(13) + 2700], precipitation: [0, 0.2] } }));
   await h.tick();
   assert.equal(h.conditions.rain_within_15.value, true);
-  assert.deepEqual(h.fired.map((f) => f.id), ["rain_soon"]);
+  assert.deepEqual(h.fired.filter((f) => f.id === "rain_starts_15").map((f) => f.f.start), ["13:45"]);
   h.later(5);
   await h.tick();
-  assert.equal(h.fired.length, 1);
+  assert.equal(h.fired.filter((f) => f.id === "rain_starts_15").length, 1);
+  assert.equal(h.sent.length, 0);
 });
 
-test("How early 30: the trigger follows rain within 30 min, the tick tells Rain at 13:45", async () => {
-  const h = plugin({ now: at(13, 20), settings: { how_early: "30 min" } });
-  h.shared.w = weather(at(13, 10));
-  h.shared.tried = at(13, 10);
-  h.shared.rain = { lat: 45, lon: 10, at: at(13, 15), quarters: [] };
-  await h.tick();
-  assert.equal(h.conditions.rain_within_15.value, false);
-  assert.equal(h.conditions.rain_within_30.value, true);
-  assert.deepEqual(h.fired.map((f) => f.id), ["rain_soon"]);
-  assert.ok(h.logs.includes("trigger rain_soon: rain within 30 min"));
-  const soon = h.sent.find((m) => m.key === "rain_ahead:spell:" + hour(13));
-  assert.equal(soon.message, "Rain at 13:45");
-  assert.equal(soon.reason, "rain within 30 min");
-});
-
-test("How early defaults to 60 min: Rain ahead up to an hour before, the trigger on rain within 60 min", async () => {
-  const m = fs.readFileSync(new URL("manifest.yaml", dir), "utf8");
-  assert.match(m, /key: how_early\n    type: choice\n[^]*?default: "60 min"\n    options: \["15 min", "30 min", "60 min"\]/);
-  assert.match(m, /default: "08:00"\n    options: \["06:00", [^\]]*"08:00"[^\]]*"10:00"\]/);
-  const h = plugin({ now: at(13, 20), settings: { how_early: undefined } });
-  h.shared.w = weather(at(13, 10));
-  h.shared.tried = at(13, 10);
-  h.shared.rain = { lat: 45, lon: 10, at: at(13, 15), quarters: [] };
-  await h.tick();
-  assert.equal(h.conditions.rain_within_15.value, false);
-  assert.deepEqual(h.fired.map((f) => f.id), ["rain_soon"]);
-  assert.equal(h.sent.find((x) => x.key === "rain_ahead:spell:" + hour(13)).reason, "rain within 60 min");
-});
-
-test("the morning check at the set time, once a day; Dry all day only when asked", async () => {
+test("rain today at the set time, once a day", async () => {
   const h = plugin({ now: at(8, 5) });
   await h.tick();
-  const morning = h.sent.find((s) => s.key === "rain_ahead:morning:2026-04-14");
-  assert.equal(morning.message, "Rain 14:00 to 17:00");
-  assert.equal(morning.source, "rain_ahead");
-  assert.equal(morning.deadline, at(14));
+  assert.deepEqual(h.fired.filter((f) => f.id === "rain_today").map((f) => ({ ...f.f })), [{ start: "14:00", forecast: "Rain 14:00 to 17:00" }]);
   h.later(15);
   await h.tick();
-  assert.equal(h.sent.filter((s) => s.key.startsWith("rain_ahead:morning")).length, 1);
+  assert.equal(h.fired.filter((f) => f.id === "rain_today").length, 1);
   const late = plugin({ now: at(6, 40), settings: { morning: "06:30" } });
   await late.tick();
-  assert.equal(late.sent.filter((s) => s.key.startsWith("rain_ahead:morning")).length, 1);
+  assert.equal(late.fired.filter((f) => f.id === "rain_today").length, 1);
 });
 
-test("a source that is off gets nothing and is logged", async () => {
-  const h = plugin({ now: at(9, 20), off: { pollen_air: true }, settings: { morning: "06:00" } });
+test("a refused fire is logged and the run goes on", async () => {
+  const h = plugin({ now: at(9, 20), settings: { morning: "06:00" } });
+  h.ctx.triggers.fire = () => { throw new Error("triggers.fire: plugin off"); };
   await h.tick();
-  assert.equal(h.sent.length, 0);
-  assert.ok(h.logs.some((l) => l === "message pollen:2026-04-14 not sent, pollen_air is off"));
-  const none = plugin({ now: at(9, 20), off: { pollen_air: true, rain_ahead: true } });
-  await none.tick();
-  assert.equal(none.sent.length, 0);
-  assert.equal(none.store.run, undefined);
-  assert.equal(none.condSets.length, 15); // the conditions still work
-});
-
-test("leaving home tells the rain ahead, at most every 30 minutes", async () => {
-  const h = plugin({ now: at(12) });
-  await h.event("HOME_LEFT");
-  assert.deepEqual(h.sent.map((s) => [s.message, s.reason, s.source]), [["Rain from 14:00", "left home", "rain_ahead"]]);
-  const asked = h.requests.length;
-  h.later(10);
-  await h.event("AREA_LEFT");
-  assert.equal(h.sent.length, 1);
-  assert.equal(h.requests.length, asked); // the gap is checked before the network
-  h.later(30);
-  await h.event("AREA_LEFT");
-  assert.equal(h.sent[1].message, "Rain from 19:00");
-  assert.equal(h.sent[1].reason, "left an area");
+  assert.ok(h.logs.includes("trigger pollen_high_today refused: triggers.fire: plugin off"), h.logs.join("\n"));
+  assert.equal(h.store.state.pollenDay, "2026-04-14");
 });
 
 // ---------------- Failure modes ----------------
@@ -662,9 +570,6 @@ test("no location: nothing asked, conditions unknown, the page says why", async 
   assert.ok(h.logs.includes("no phone location, no kept data"));
   assert.ok(Object.values(h.conditions).every((c) => c.value === null));
   assert.ok(h.shown[0].some((b) => b.type === "note" && b.text === EN.ui_no_location));
-  await h.event("HOME_LEFT");
-  assert.equal(h.sent.length, 0);
-  assert.ok(h.logs.includes("left home: no forecast"));
   // With a kept forecast it is used.
   const k = plugin({ now: at(9, 20), location: null });
   k.shared.w = weather(at(9));
@@ -715,16 +620,16 @@ test("strings: EN and NL have the same keys; no banned words or long dashes", ()
 test("only changed conditions are set again; the first run after a start sets every one", async () => {
   const h = plugin({ now: at(9, 20), settings: { morning: "06:00" } });
   await h.tick();
-  assert.equal(h.condSets.length, 15);
+  assert.equal(h.condSets.length, 17);
   h.later(5); // 09:25: nothing changed, nothing runs out within 25 min
   await h.tick();
-  assert.equal(h.condSets.length, 15);
+  assert.equal(h.condSets.length, 17);
   h.later(15); // 09:40: the rain facts (held to 09:50) are extended, the hourly ones end at 10:00 anyway
   await h.tick();
-  assert.deepEqual(h.condSets.slice(15), ["rain_within_15", "rain_within_30", "rain_within_60"]);
+  assert.deepEqual(h.condSets.slice(17), ["rain_within_15", "rain_within_30", "rain_within_60", "rain_within_120", "rain_within_180"]);
   const again = plugin({ now: at(9, 45), store: h.store, shared: h.shared, settings: { morning: "06:00" } });
   await again.tick();
-  assert.equal(again.condSets.length, 15);
+  assert.equal(again.condSets.length, 17);
 });
 
 test("at most 4 conditions a call and for 50 ms; the rest a second later, in calls of their own", async () => {
@@ -741,8 +646,8 @@ test("at most 4 conditions a call and for 50 ms; the rest a second later, in cal
   h.delays.shift().fn();
   assert.equal(h.condSets.length, 11);
   await h.settle();
-  assert.equal(h.condSets.length, 15);
-  assert.equal(new Set(h.condSets).size, 15);
+  assert.equal(h.condSets.length, 17);
+  assert.equal(new Set(h.condSets).size, 17);
 });
 
 test("a run on a full Open-Meteo answer is quick (well under the phone's 200 ms)", async () => {
@@ -756,7 +661,7 @@ test("a run on a full Open-Meteo answer is quick (well under the phone's 200 ms)
     await h.tick();
     times.push(performance.now() - t0);
     assert.ok(h.logs.some((l) => l.startsWith("fetched from Open-Meteo")), h.logs.join("\n"));
-    assert.equal(h.condSets.length, 15);
+    assert.equal(h.condSets.length, 17);
   }
   assert.ok(Math.max(...times) < 40, times.map((t) => t.toFixed(1)).join(", ") + " ms");
 });
