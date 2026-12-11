@@ -95,8 +95,9 @@ function plugin(opts = {}) {
     format: { time: (ms) => { const d = new Date(ms); return p2(d.getHours()) + ":" + p2(d.getMinutes()); }, date: (ms) => localDate(ms), number: (n) => String(n) },
     log: (s) => h.logs.push(s),
     context: () => ({ watches: opts.watches ?? [{ id: "w1", name: "Watch", model: "DW-H5600", connected: true, values: {}, profile: { birthDate: "1986-05-01" }, ...(opts.watchSettings ? { settings: opts.watchSettings } : {}) }], phone: opts.phone ?? {} }),
-    watch: { notify: (title, message, o) => { h.sent.push({ title, message, ...o }); } },
-    triggers: { fire: (id, f) => { if (h.fireThrows) throw new Error(h.fireThrows); h.fired.push({ id, f }); } },
+    triggers: { fire: (id, f) => { if (h.fireThrows) throw new Error(h.fireThrows); h.fired.push({ id, f: JSON.parse(JSON.stringify(f)) }); } },
+    // The args of the routines that are on with stress_high (default: one for each pick).
+    routines: { uses: (id) => (id === "stress_high" ? (opts.uses ?? [10, 15, 20, 30, 45].map((minutes) => ({ minutes }))) : []) },
     ui: { show: (b, o) => { checkBlocks(b); h.shown.push({ blocks: b, ...o }); } },
     history: async (kind, r) => {
       h.calls++;
@@ -358,13 +359,15 @@ function data(bad = 2, day = DAY) {
 }
 const warn = (b) => b.filter((x) => x.tone === "warn");
 
-test("defaults: energy on; triggers instead of a prompt, nothing sent by itself", () => {
+test("defaults: energy on; one trigger with a minutes param and a breathing suggestion, nothing sent by itself", () => {
   assert.deepEqual(DEFAULTS, { energy: true });
-  assert.match(MANIFEST, /^version: 0\.1\.3$/m);
-  assert.doesNotMatch(MANIFEST, /watch\.notify/);
-  for (const n of [10, 15, 20, 30, 45]) assert.match(MANIFEST, new RegExp("- id: stress_high_" + n + "\\n      name: t_high_" + n + "\\n[^]*?fields: \\[bpm\\]"));
-  assert.equal(EN.t_high_20, "High stress for 20 min");
-  assert.match(MANIFEST, /^spi: 0\.4\.28$/m);
+  assert.match(MANIFEST, /^version: 0\.2\.0$/m);
+  assert.doesNotMatch(MANIFEST, /watch\.notify|stress_high_|fields:/);
+  assert.match(MANIFEST, /- id: stress_high\n      group: health\n      shape: event\n[^]*?params: \[\{id: minutes, type: duration, picks: \[10, 15, 20, 30, 45\][^\n]*match: plugin/);
+  assert.match(MANIFEST, /values: \[\{id: bpm, type: number, label: v_bpm\}\]/);
+  assert.match(MANIFEST, /suggestions:\n    - id: breathe\n[^]*?trigger: \{key: stress_high, args: \{minutes: 15\}\}\n        conditions: \[\{key: "app:sleep\/asleep", not: true\}, \{key: "app:phone\/driving", not: true\}, \{key: "app:phone\/dnd", not: true\}\]\n        steps: \[\{key: "app:watch\/message"/);
+  for (const k of ["t_high", "t_high_s", "p_minutes", "v_bpm", "sg_breathe", "sg_breathe_about", "sg_breathe_msg_title", "sg_breathe_msg_text"]) assert.ok(EN[k] && NL[k], k);
+  assert.match(MANIFEST, /^spi: 0\.5\.0$/m);
   assert.match(MANIFEST, /^beta: true$/m);
 });
 
@@ -512,11 +515,16 @@ test("N10 a workout from before midnight still counts after it", async () => {
   assert.equal(h.store["d:" + DAY].hours[0], 0);
 });
 
-test("high stress fires each N once per stretch, at most once per 2 h, and sends nothing", async () => {
+const minutesFired = (h) => h.fired.map((f) => f.f.attrs.minutes[0]);
+
+test("high stress fires each N a routine uses once per stretch, at most once per 2 h, tagged with N, and sends nothing", async () => {
   const h = plugin({ now: at(14, 56), data: data() });
   await h.tick();
-  assert.deepEqual(h.fired.map((f) => f.id), ["stress_high_10", "stress_high_15", "stress_high_20"]);
-  assert.deepEqual({ ...h.fired[0].f }, { bpm: 112 });
+  assert.ok(h.fired.every((f) => f.id === "stress_high"));
+  assert.deepEqual(minutesFired(h), ["10", "15", "20"]);
+  assert.deepEqual(h.fired[0].f.values, { bpm: 112 });
+  assert.match(h.fired[0].f.key, /^\d{4}-\d\d-\d\d@\d+\/10$/);
+  assert.notEqual(h.fired[0].f.key, h.fired[1].f.key);
   assert.equal(h.sent.length, 0);
   await h.tick();
   assert.equal(h.fired.length, 3, "the same stretch");
@@ -530,7 +538,17 @@ test("high stress fires each N once per stretch, at most once per 2 h, and sends
   // A stretch more than 2 h after the last fire, the one before ended: fired again.
   const again = plugin({ now: at(14, 56), data: data(), store: { high: { 10: { on: false, at: at(12, 50) }, 15: { on: false, at: at(13, 0) } } } });
   await again.tick();
-  assert.deepEqual(again.fired.map((f) => f.id), ["stress_high_10", "stress_high_20"]);
+  assert.deepEqual(minutesFired(again), ["10", "20"]);
+});
+
+test("high stress: only the minutes routines use (match: plugin), any whole number from 10 to 45; none without a routine", async () => {
+  const one = plugin({ now: at(14, 56), data: data(), uses: [{ minutes: 15 }, { minutes: 15 }, { minutes: 12 }, { minutes: 90 }, {}] });
+  await one.tick();
+  assert.deepEqual(minutesFired(one), ["12", "15"]);
+  const none = plugin({ now: at(14, 56), data: data(), uses: [] });
+  await none.tick();
+  assert.equal(none.fired.length, 0);
+  assert.equal(none.shown.length, 1);
 });
 
 test("B4 a refused trigger still updates the page and is logged", async () => {
@@ -579,7 +597,7 @@ test("Dutch texts, the manifest's strings match and no em-dash", async () => {
   const b = h.blocks();
   assert.equal(b[1].label, "Energie");
   assert.equal(b[0].text, NL.advice);
-  assert.equal(NL.t_high_20, "Hoge stress gedurende 20 min");
+  assert.equal(NL.t_high_s, "Als je stress {minutes} hoog is terwijl je stilzit");
 });
 
 // Once, from the run in UTC: this file again in other zones, on the days the clocks change there.

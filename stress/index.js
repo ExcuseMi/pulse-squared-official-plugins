@@ -3,9 +3,9 @@
 // Score per heart rate sample: % of heart rate reserve above rest, (bpm - rest) / (max - rest). Levels: calm, low,
 // medium, high; medium and high are stress minutes. Not counted: hours with many steps or high energy, the first
 // 15 min after such an hour, workouts and 15 min after them, and sleep.
-// Triggers "High stress for N min" (stress_high_<N>): N min of high stress while still (each hour of it read from the
-// watch), once per stretch and at most once per 2 h for each N. The plugin sends nothing to the watch itself: a routine
-// under Routines does (and its conditions decide: awake, not driving, not at night).
+// Trigger "High stress" (stress_high, param minutes N of 10 to 45, read from the routines that use it): N min of high
+// stress while still (each hour of it read from the watch), once per stretch and at most once per 2 h for each N. The
+// plugin sends nothing to the watch itself: a routine does (and its conditions decide: awake, not driving, not at night).
 // Morning check: last night's HRV and resting heart rate against the person's own normal range (7 to 30 nights
 // before); 2 days in a row with low HRV and a high resting heart rate give one plain advice line, shown on that day only.
 // Energy level (setting, on): our own 0 to 100 estimate from the night, activity and stress (constants E below).
@@ -22,7 +22,7 @@ const KEEP_DAYS = 60;
 const CHART_DAYS = 30;
 const BACKFILL_PER_RUN = 2, BACKFILL_SETTINGS = 6; // older days scored a run; more after a changed setting
 const LATE_DAYS = 6; // on a health read, days 2 to 6 back are scored again when their data changed
-const HIGH_MINUTES = [10, 15, 20, 30, 45]; // the triggers stress_high_<N>
+const HIGH_MINUTES = [10, 15, 20, 30, 45]; // the picks of stress_high's minutes; any whole number in this range works
 const HIGH_GAP_MS = 2 * 3600000;
 const MAX_ABOVE_PREDICTED = 10; // a day's highest heart rate raises the maximum by at most this (one spike is no maximum)
 const NORMAL_MIN = 7, NORMAL_MAX = 30;
@@ -432,20 +432,32 @@ async function update(why, nowMs, today) {
 
 // ---------------- High stress triggers ----------------
 
-// Fires stress_high_<N> once per stretch of N min of high stress while still, at most once per 2 h for each N; a
-// stretch that ends arms it again. Field bpm: the stretch's average heart rate.
+// The minutes of the routines that are on with stress_high (param minutes, match: plugin), each 10 to 45, in order.
+function usedMinutes() {
+  let uses;
+  try { uses = routines.uses("stress_high") || []; } catch (e) { return []; }
+  const out = [];
+  for (const a of uses) {
+    const n = Math.round(Number(a && a.minutes));
+    if (n >= HIGH_MINUTES[0] && n <= HIGH_MINUTES[HIGH_MINUTES.length - 1] && !out.includes(n)) out.push(n);
+  }
+  return out.sort((a, b) => a - b);
+}
+
+// Fires stress_high once per stretch of N min of high stress while still, for each N a routine uses, at most once per
+// 2 h for each N; a stretch that ends arms it again. Tagged {minutes: [N]}; value bpm: the stretch's average heart rate.
 function high(slots, nowMs) {
   const nowMin = localMinutes(nowMs);
   const kept = storage.get("high") || {};
   const next = {};
-  for (const n of HIGH_MINUTES) {
+  for (const n of usedMinutes()) {
     const k = kept[n] || {};
     const due = highFor(slots, nowMin, n);
     if (!due) { next[n] = { on: false, at: k.at ?? null }; continue; }
     if (k.on || (k.at != null && nowMs - k.at >= 0 && nowMs - k.at < HIGH_GAP_MS)) { next[n] = { on: true, at: k.at ?? null }; continue; }
     next[n] = { on: true, at: nowMs };
     try {
-      triggers.fire("stress_high_" + n, { bpm: due.bpm });
+      triggers.fire("stress_high", { key: dateOf(nowMs) + "@" + due.from + "/" + n, attrs: { minutes: [String(n)] }, values: { bpm: due.bpm } });
       log("High stress for " + n + " min while still: fired");
     } catch (e) {
       log("High stress for " + n + " min: trigger refused: " + (e && e.message ? e.message : e));

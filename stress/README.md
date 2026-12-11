@@ -9,9 +9,11 @@ not a medical measure.
   without a heart rate while still shows "-", not 0.
 - Energy (on by default): the evening before plus a share of what it lacked that the night gave back (length, recharge,
   HRV); awake time, activity and stress use it, calm moments fill it. Without last night's sleep it waits.
-- Triggers `stress_high_<10|15|20|30|45>` "High stress for N min": N min of high stress while still, once per stretch and
-  at most once every 2 h for each N (field `bpm`). The plugin sends nothing itself: a routine under Routines does, and
-  its conditions decide (awake, not driving, not at night).
+- Trigger `stress_high` "High stress" (event, param `minutes`: 10, 15, 20, 30 or 45, `match: plugin`): for each N a
+  routine that is on uses (`routines.uses`), N min of high stress while still, once per stretch and at most once every
+  2 h for each N; tagged `{minutes: [N]}`, value `bpm`. The plugin sends nothing itself: a routine does.
+- Suggestion (off until turned on): a breathing reminder on the watch after 15 min, not while asleep, driving or in
+  Do Not Disturb.
 - Morning check: 2 days in a row of low HRV and high resting heart rate give one advice line, on that day only.
 - Late data: on each health read the days 2 to 6 back are scored again when their heart rate or hours changed.
 - First run: the page fills when the plugin starts; a changed setting is worked out at once (energy switched on scores
