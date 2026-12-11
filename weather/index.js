@@ -175,16 +175,24 @@ function spells(tl) {
 }
 
 // Raining now, and when rain or snow starts (epoch ms): the start of the next spell; while dry to where the forecast
-// ends, that end (marked dry, so "Rain within" is a known no); null while it is wet now (the spell has started, so
-// neither "within" nor "not within" is claimed). The app turns "Rain within" at its edges itself, so the time holds
-// until the forecast is stale.
+// ends, that end (marked dry, so "Rain within" is a known no). While it is wet now: the current spell's start (the
+// 15-minute steps back without a gap), held like raining, so "Rain within" is yes (the app counts a passed time as
+// within while it is valid). The app turns "Rain within" at its edges itself, so a start ahead holds until the forecast
+// is stale.
 function rainFacts(w, now) {
   if (!fresh(w, now)) return { raining: null, rain_at: null };
   const tl = timeline(w, now);
   if (!tl.length) return { raining: null, rain_at: null };
   const cur = tl[0], first = tl.find((s) => s.wet);
   const raining = { value: cur.wet, until: until(w, cur.end) };
-  if (cur.wet) return { raining, rain_at: null };
+  if (cur.wet) {
+    let from = cur.t;
+    for (let i = w.quarters.length - 1; i >= 0; i--) {
+      const q = w.quarters[i];
+      if (q.t * 1000 + QUARTER === from && q.mm !== null && q.mm >= RAIN_Q) from = q.t * 1000;
+    }
+    return { raining, rain_at: { value: from, until: raining.until } };
+  }
   const stale = until(w, Infinity);
   return { raining, rain_at: first ? { value: first.t, until: stale } : { value: tl[tl.length - 1].end, until: stale, dry: true } };
 }
@@ -507,7 +515,7 @@ function flushSets() {
 
 function shown(id, v, now) {
   if (v === null) return "unknown";
-  if (id === "rain_at") return v === "dry" ? "none ahead" : "in " + Math.max(0, Math.round((v - now) / MIN)) + " min";
+  if (id === "rain_at") return v === "dry" ? "none ahead" : v <= now ? "now" : "in " + Math.round((v - now) / MIN) + " min";
   return id === "temperature" ? "set" : v ? "yes" : "no";
 }
 

@@ -11,7 +11,7 @@ app suggests a few), so the person sees and changes all of them in one place.
   before 22:00 (values `start`, `forecast` "Rain 14:00 to 17:00"); `pollen_high_today` (param `kinds`, value `types`)
   and `air_poor_today` (value `level`), once a day each from 07:00 about the rest of the day.
 - Facts and conditions: `raining`; `rain_at` (time: the start of the next spell, the forecast's end when it stays dry,
-  unknown while it is wet now) with "Rain within {n}" (the app turns it at its edges); `temperature` with "Colder than {n}";
+  the current spell's start while it is wet now) with "Rain within {n}" (the app turns it at its edges); `temperature` with "Colder than {n}";
   `windy` (gusts from 50 km/h); `air_poor` (European AQI over 60); `pollen_high` and
   `pollen_high_<alder|birch|grass|mugwort|olive|ragweed>`. Unknown (not "no") without a fresh forecast (older than 3 h)
   or data for now.

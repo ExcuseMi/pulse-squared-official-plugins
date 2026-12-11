@@ -178,8 +178,8 @@ test("raining and when rain starts, from the 15-minute steps, then the hours aft
   assert.equal(ctx.rainFacts(weather(at(13, 10)), at(13, 35)).rain_at.value, at(13, 45));
   const wetNow = ctx.rainFacts(weather(at(14)), at(14, 50));
   assert.deepEqual(val(wetNow.raining), fact(true, at(15)));
-  // Wet now: the spell has started, so no start ahead is claimed (unknown, neither "within" nor "not within").
-  assert.equal(wetNow.rain_at, null);
+  // Wet now: the current spell's start (13:45, from the steps back), held like raining, so "Rain within" is yes.
+  assert.deepEqual(val(wetNow.rain_at), fact(at(13, 45), at(15)));
   // Without steps: the hours (19:00 is wet by its chance).
   const evening = { ...weather(at(18)), quarters: [] };
   assert.deepEqual(val(ctx.rainFacts(evening, at(18, 10)).rain_at), fact(at(19), at(21)));
@@ -489,17 +489,17 @@ test("a tick: the rain check moves a spell's start, the moments are published ag
   assert.equal(h.sent.length, 0);
 });
 
-test("a tick while it is wet: the start of rain is unknown, the page says rain now", async () => {
+test("a tick while it is wet: the start of rain is the current spell's, the page says rain now", async () => {
   const h = plugin({ now: at(14, 50), morning: "06:00" });
   h.shared.w = weather(at(14));
   h.shared.tried = at(14);
   h.shared.rain = { lat: 45, lon: 10, at: at(14, 45), quarters: [] };
   await h.tick();
   assert.equal(h.conditions.raining.value, true);
-  assert.equal(h.conditions.rain_at.value, null);
+  assert.equal(h.conditions.rain_at.value, at(13, 45));
   const list = h.shown[0].find((b) => b.type === "list");
   assert.equal(list.items[1].trailing, EN.ui_now);
-  assert.ok(h.logs.some((l) => /^facts: raining yes, rain_at unknown/.test(l)), h.logs.join("\n"));
+  assert.ok(h.logs.some((l) => /^facts: raining yes, rain_at now,/.test(l)), h.logs.join("\n"));
 });
 
 test("rain today at each check time routines use, once a day each, tagged with its time; none without a routine", async () => {
