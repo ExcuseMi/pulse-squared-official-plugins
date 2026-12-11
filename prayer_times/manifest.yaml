@@ -1,7 +1,7 @@
 # The prayer times of one tradition, worked out on the phone from its location, as moments and conditions for routines.
 id: prayer_times
 name: Prayer times
-version: 0.2.0
+version: 0.2.1
 # The plugin interface version it was written for.
 spi: 0.5.0
 beta: true
@@ -16,10 +16,10 @@ permissions:
 provides:
   facts:
     - {id: prayer_now, type: bool, validMinutes: 60}
-    - {id: minutes_to_prayer, type: number, unit: "min", validMinutes: 20}
+    - {id: next_prayer_at, type: time, validMinutes: 1440}
   conditions:
     - {id: prayer_now, fact: prayer_now, name: c_now, sentence: c_now_s, notSentence: c_now_not}
-    - {id: next_within, fact: minutes_to_prayer, op: lt, name: c_next, sentence: c_next_s, notSentence: c_next_not,
+    - {id: next_within, fact: next_prayer_at, op: within, name: c_next, sentence: c_next_s, notSentence: c_next_not,
        params: [{id: n, type: duration, picks: [5, 15, 30], min: 1, max: 120, default: 15, label: p_within}]}
   moments:
     - id: prayer

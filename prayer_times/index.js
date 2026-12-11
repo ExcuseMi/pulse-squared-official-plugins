@@ -1,11 +1,11 @@
 // Prayer times: the moments of one tradition, worked out on the phone from its location (no network), published as the
 // moment "prayer" for routines (the app fires it at the time or the minutes before a routine picks; the plugin sends
-// nothing itself), the facts prayer_now and minutes_to_prayer for conditions, and a page with today's times.
+// nothing itself), the facts prayer_now and next_prayer_at for conditions, and a page with today's times.
 // Sun: the low precision solar coordinates of the Astronomical Almanac (as in NOAA's and Jean Meeus's formulas), each
 // event worked out again at its own time; about a minute off at most. Times are epoch ms, worked out per date in UTC
 // hours from a UTC date's 00:00, so a clock change (DST) never moves them. The UTC date is the one whose solar noon falls
 // on the local date (near the date line, UTC+13 and +14, that is the day before), so every moment lands on its own day.
-// Moments: a prayer's key is its name (moments at the same minute share one, "maariv+havdalah") and its instant the real
+// Moments: a prayer's key is its id (each moment its own, also at the same minute as another) and its instant the real
 // time at the place, so a moment worked out again elsewhere is a new occurrence when it moved more than the tolerance.
 // Timers: every 15 min the plan of the coming moments, also when the plugin starts, a setting changes or the watch sends
 // new values (a new location); a fact change within 15 min gets an after() to its minute (while the app runs).
@@ -15,8 +15,8 @@
 // the tradition and language of the prayers' options.
 
 const MIN = 60000, HOUR = 3600000, DAY = 86400000, RAD = Math.PI / 180;
-// LATE: moments this long past still published (the moment's late); SOON: picks of Next prayer within (timers).
-const LATE = 15 * MIN, AHEAD = 15 * MIN, SETS = 4, SET_MS = 50, SOON = [5, 15, 30], STALE = 20 * MIN;
+// LATE: moments this long past still published (the moment's late).
+const LATE = 15 * MIN, AHEAD = 15 * MIN, SETS = 4, SET_MS = 50;
 
 // Moments per tradition: [id, on by default, its own time when it is a fixed one].
 const MOMENTS = {
@@ -267,14 +267,14 @@ function windowFact(windows, now) {
   return null;
 }
 
-// The facts: prayer_now (from a counted moment for o.win minutes) and minutes_to_prayer (whole minutes to the next
-// counted one; a countdown, so it holds STALE at most and each run sets it again). Counted: My prayers that are prayers.
+// The facts: prayer_now (from a counted moment for o.win minutes) and next_prayer_at (the instant of the next counted
+// one, until it comes; the app turns "Next prayer within" at its edges). Counted: My prayers that are prayers.
 function factsOf(list, now, o) {
   const ts = list.filter((m) => m.on && !MARKS[m.id]).map((m) => m.t);
   const next = ts.filter((x) => x > now).sort((a, b) => a - b)[0];
   return {
     prayer_now: windowFact(ts.map((x) => [x, x + (o.win || 20) * MIN]), now),
-    minutes_to_prayer: next === undefined ? null : { value: Math.floor((next - now) / MIN), until: Math.min(next, now + STALE) },
+    next_prayer_at: next === undefined ? null : { value: next, until: next },
   };
 }
 
@@ -311,14 +311,6 @@ function place() {
   return kept ? { lat: kept.lat, lon: kept.lon, kept: true } : null;
 }
 
-function group(list) {
-  const out = [];
-  for (const m of list) {
-    const g = out[out.length - 1];
-    if (g && g.t === m.t) g.items.push(m); else out.push({ t: m.t, items: [m] });
-  }
-  return out;
-}
 const names = (items, o) => items.map((m) => nameOf(m.id, m.date, o.tr, o)).join(", ");
 // The next moment in My prayers after t, with the others at its minute.
 function nextGroup(list, t) {
@@ -328,15 +320,15 @@ function nextGroup(list, t) {
 
 // ---------------- The moment "prayer" ----------------
 
-// The moments from LATE ago on (the plan reaches 48 h and more), those at the same minute as one ("Maariv, Havdalah"):
-// key the names ("maariv+havdalah"), at the real instant, tagged with each id and "mine" when one is in My prayers.
-// Values: the names, the time and the next of My prayers after it ("Next: Asr 15:41").
+// The moments from LATE ago on (the plan reaches 48 h and more), each its own, also at the same minute as another (one
+// message each): key its id, at the real instant, tagged with its id and "mine" when it is in My prayers.
+// Values: its name, the time and the next of My prayers after it ("Next: Asr 15:41").
 function prayerMoments(list, now, o) {
-  return group(list.filter((m) => m.t >= now - LATE)).map((g) => {
-    const ids = g.items.map((m) => m.id), next = nextGroup(list, g.t);
-    const attrs = { prayers: g.items.some((m) => m.on) ? ids.concat("mine") : ids };
-    const values = { name: names(g.items, o), time: g.t, next: next.length ? t("next_line", { name: names(next, o), time: format.time(next[0].t) }) : t("now_line") };
-    return { key: ids.join("+"), at: g.t, attrs, values };
+  return list.filter((m) => m.t >= now - LATE).map((m) => {
+    const next = nextGroup(list, m.t);
+    const attrs = { prayers: m.on ? [m.id, "mine"] : [m.id] };
+    const values = { name: nameOf(m.id, m.date, o.tr, o), time: m.t, next: next.length ? t("next_line", { name: names(next, o), time: format.time(next[0].t) }) : t("now_line") };
+    return { key: m.id, at: m.t, attrs, values };
   });
 }
 
@@ -390,12 +382,12 @@ function publish(f, now) {
   storage.set("held", held);
 }
 
-// An after() to the next change of a fact within 15 min: a counted moment, the picks of Next prayer within before it,
-// the end of Prayer time now (or a second for left-over sets).
+// An after() to the next change of a fact within 15 min: a counted moment (Prayer time now starts, the next prayer
+// moves on), the end of Prayer time now (or a second for left-over sets).
 let nextAt = Infinity, waiting = 0;
 function schedule(list, f, now) {
   const times = [];
-  for (const m of list) if (m.on && !MARKS[m.id]) { times.push(m.t); for (const n of SOON) times.push(m.t - n * MIN); }
+  for (const m of list) if (m.on && !MARKS[m.id]) times.push(m.t);
   for (const k of Object.keys(f)) if (f[k]) times.push(f[k].until);
   let next = Math.min(...times.filter((x) => x > now));
   if (leftover) next = Math.min(next, now + 1000);
@@ -449,7 +441,7 @@ function blocks(p, list, now, o) {
 function run(why) {
   const now = Date.now(), o = config(), p = place();
   const list = p ? plan(p, o, addDays(dateOf(now), -1), 4) : [];
-  const f = p ? factsOf(list, now, o) : { prayer_now: null, minutes_to_prayer: null };
+  const f = p ? factsOf(list, now, o) : { prayer_now: null, next_prayer_at: null };
   giveOptions(o, why);
   if (p) publishMoments(prayerMoments(list, now, o));
   ui.show(blocks(p, list, now, o), { today: true });

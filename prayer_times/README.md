@@ -6,14 +6,15 @@ sends nothing itself.
 
 - Moment `prayer`: params `prayers` (My prayers, every moment, or single moments of the tradition; options from
   `options.set`) and `before` (0, 5, 10, 15 or 30 min, several at once); still fired up to 15 min late. Key: the
-  prayer's name (moments at the same minute share one, `maariv+havdalah`); instant: the real time at the place, so a
+  moment's id, each its own also at the same minute as another (`maariv` and `havdalah` are two messages, as calendar
+  events); attrs `prayers` its id plus `mine` when in My prayers; instant: the real time at the place, so a
   moment worked out again after travel is its own occurrence when it moved over 10 min. Values `name`, `time`, `next`
   ("Next: Maghrib 18:45"). Published from 15 min ago to at least 48 h ahead, again when it changes.
 - My prayers: the switches on its page (defaults per tradition). They tag moments with `mine` and are what the
   conditions count (Sunrise and Imsak are marks, never counted).
-- Facts: `prayer_now` (for "Prayer time now lasts", a setting) and `minutes_to_prayer` with "Next prayer within {n}".
-  The countdown holds 20 min at most and is set again each run (every 15 min, plus a timer to each change within 15 min
-  while the app runs).
+- Facts: `prayer_now` (for "Prayer time now lasts", a setting) and `next_prayer_at` (time: the next of My prayers,
+  until it comes) with "Next prayer within {n}"; the app turns that condition at its edges itself. Set again each run
+  (every 15 min, plus a timer to each change within 15 min while the app runs).
 - Suggestion (off until turned on): a watch message at each of My prayers, with the next one, not while asleep.
 - Sun: the Astronomical Almanac's low precision formulas (as NOAA and Meeus), each event worked out at its own time.
   Tested within a minute of AlAdhan, Diyanet, Kemenag and Hebcal times (`test/prayer_times.test.mjs`).

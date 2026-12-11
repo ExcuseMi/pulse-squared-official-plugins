@@ -409,15 +409,16 @@ test("open list 137 (2) and (3): nothing sent by the plugin; the lead before a m
   assert.ok(lastFeed(h).some((m) => m.key === "asr" && m.at === MOMENT.asr));
 });
 
-test("moments at the same minute are one (Maariv and Havdalah on Saturday): one key, both ids", () => {
+test("moments at the same minute are each their own (Maariv and Havdalah on Saturday): a key, attrs and name each", () => {
   const sat = fns.plan({ lat: 21.42, lon: 39.83 }, { tr: "judaism", on: {}, adj: {}, times: {} }, "2026-04-18", 1);
   const t = sat.find((m) => m.id === "havdalah").t;
   const h = plugin({ now: t - 30 * MIN, settings: { tradition: "o_judaism" } });
   h.tick();
-  const m = lastFeed(h).find((x) => x.at === t);
-  assert.equal(m.key, "maariv+havdalah");
-  assert.deepEqual(m.attrs.prayers, ["maariv", "havdalah", "mine"]);
-  assert.equal(m.values.name, "Maariv, Havdalah");
+  const both = lastFeed(h).filter((x) => x.at === t);
+  assert.deepEqual(both.map((m) => m.key), ["maariv", "havdalah"]);
+  assert.deepEqual(both.map((m) => m.attrs.prayers), [["maariv", "mine"], ["havdalah", "mine"]]);
+  assert.deepEqual(both.map((m) => m.values.name), ["Maariv", "Havdalah"]);
+  assert.equal(both[0].values.next, both[1].values.next, "the same next for both");
 });
 
 test("options of prayers: My prayers, every moment, then the tradition's, again for a new tradition or language", () => {
@@ -444,41 +445,41 @@ test("suggestion: a watch message at each of My prayers, not while asleep, with 
   assert.match(MANIFEST, /^spi: 0\.5\.0$/m);
 });
 
-test("facts: Prayer time now for its length, minutes to the next prayer, with how long each holds", () => {
+test("facts: Prayer time now for its length, the instant of the next prayer, with how long each holds", () => {
   const h = plugin({ now: MOMENT.asr - 10 * MIN, settings: { now_minutes: "30 min" } });
   h.tick();
   assert.deepEqual(h.conditions.prayer_now, { value: false, validMinutes: 10 });
-  assert.deepEqual(h.conditions.minutes_to_prayer, { value: 10, validMinutes: 10 });
+  assert.deepEqual(h.conditions.next_prayer_at, { value: MOMENT.asr, validMinutes: 10 });
   h.condSets.length = 0;
   h.tick(MOMENT.asr - 9 * MIN);
-  assert.deepEqual([...h.condSets], ["minutes_to_prayer"], "only the countdown");
+  assert.deepEqual([...h.condSets], [], "no countdown: nothing changed");
   h.tick(MOMENT.asr + MIN);
   assert.deepEqual(h.conditions.prayer_now, { value: true, validMinutes: 29 });
-  assert.equal(h.conditions.minutes_to_prayer.value, Math.floor((MOMENT.maghrib - MOMENT.asr - MIN) / MIN));
-  assert.equal(h.conditions.minutes_to_prayer.validMinutes, 20);
+  assert.equal(h.conditions.next_prayer_at.value, MOMENT.maghrib);
+  assert.equal(h.conditions.next_prayer_at.validMinutes, Math.ceil((MOMENT.maghrib - MOMENT.asr - MIN) / MIN), "until it comes");
   h.tick(MOMENT.asr + 31 * MIN);
   assert.equal(h.conditions.prayer_now.value, false);
-  assert.match(MANIFEST, /\{id: next_within, fact: minutes_to_prayer, op: lt,[^]*?picks: \[5, 15, 30\]/);
+  assert.match(MANIFEST, /\{id: next_within, fact: next_prayer_at, op: within,[^]*?picks: \[5, 15, 30\]/);
 });
 
 test("facts: Sunrise and Imsak are no prayers; unknown without a location", () => {
   const h = plugin({ now: MOMENT.sunrise + MIN, store: { on: { sunrise: true } } });
   h.tick();
   assert.equal(h.conditions.prayer_now.value, false);
-  assert.equal(h.conditions.minutes_to_prayer.value, Math.floor((MOMENT.dhuhr - MOMENT.sunrise - MIN) / MIN));
+  assert.equal(h.conditions.next_prayer_at.value, MOMENT.dhuhr);
   const k = plugin({ location: null });
   k.tick();
   assert.equal(k.conditions.prayer_now.value, null);
-  assert.equal(k.conditions.minutes_to_prayer.value, null);
+  assert.equal(k.conditions.next_prayer_at.value, null);
   assert.equal(k.published.length, 0);
   assert.equal(k.blocks()[0].tone, "warn");
 });
 
-test("an after() to the next change of a fact within 15 min (Next prayer within 5 min before Asr)", () => {
+test("an after() to the next change of a fact within 15 min (Asr comes), none for the picks of Next prayer within", () => {
   const h = plugin({ now: MOMENT.asr - 12 * MIN - 20000 });
   h.tick();
   assert.equal(h.delays.length, 1);
-  assert.ok(Math.abs(h.delays[0].ms - (7 * MIN + 20500)) < 1000);
+  assert.ok(Math.abs(h.delays[0].ms - (12 * MIN + 20500)) < 1000);
   while (h.delays.length && h.now < MOMENT.asr) h.fire();
   assert.equal(h.conditions.prayer_now.value, true);
   assert.ok(h.delays.length <= 3);
@@ -551,7 +552,7 @@ test("texts: EN and NL have the same keys and placeholders, no em dash, none of 
   for (const m of MANIFEST.matchAll(/\b(?:name|sentence|notSentence|label|title|about|text): (\w+)/g)) if (m[1] !== "Prayer") assert.ok(m[1] in EN, m[1]);
   assert.ok(!/\u2014/.test(code + MANIFEST + fs.readFileSync(new URL("README.md", dir), "utf8")));
   assert.match(MANIFEST, /^beta: true$/m);
-  assert.match(MANIFEST, /^version: 0\.2\.0$/m);
+  assert.match(MANIFEST, /^version: 0\.2\.1$/m);
 });
 
 test("a run with the full plan stays well under the app's 200 ms", () => {
