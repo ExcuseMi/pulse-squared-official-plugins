@@ -1,7 +1,7 @@
 # Weather for your routines, from Open-Meteo (free, no account): moments, triggers and conditions, nothing sent by itself.
 id: weather
 name: Weather
-version: 0.2.0
+version: 0.2.1
 # The plugin interface version it was written for.
 spi: 0.5.0
 description: "Weather for your routines: rain, snow or hail coming (15 min to 3 h before), rain today, pollen high today and poor air today, and conditions (raining, rain within, colder than, windy, poor air, pollen high). It sends nothing to the watch by itself: a routine does. Uses the phone's coarse location (about 5 km) and the free Open-Meteo forecast, no account."
@@ -15,7 +15,7 @@ permissions:
 provides:
   facts:
     - {id: raining, type: bool, validMinutes: 35}
-    - {id: minutes_until_rain, type: number, unit: "min", validMinutes: 35}
+    - {id: rain_at, type: time, validMinutes: 180}
     - {id: temperature, type: number, unit: "°C", validMinutes: 60}
     - {id: windy, type: bool, validMinutes: 60}
     - {id: air_poor, type: bool, validMinutes: 60}
@@ -28,7 +28,7 @@ provides:
     - {id: pollen_high_ragweed, type: bool, validMinutes: 60}
   conditions:
     - {id: raining, fact: raining, name: c_raining, sentence: c_raining_s, notSentence: c_raining_not}
-    - {id: rain_within, fact: minutes_until_rain, op: lt, name: c_rain_within, sentence: c_rain_within_s, notSentence: c_rain_within_not,
+    - {id: rain_within, fact: rain_at, op: within, name: c_rain_within, sentence: c_rain_within_s, notSentence: c_rain_within_not,
        params: [{id: n, type: duration, picks: [15, 30, 60, 120, 180], min: 5, max: 360, default: 15, label: p_within}]}
     - {id: colder_than, fact: temperature, op: lt, name: c_colder, sentence: c_colder_s, notSentence: c_colder_not,
        params: [{id: n, type: number, min: -30, max: 30, step: 1, default: 5, unit: "°C", label: p_degrees}]}

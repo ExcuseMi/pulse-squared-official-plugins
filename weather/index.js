@@ -29,7 +29,7 @@ const MORNING_LATE = 180, HOURLY_GAP = 55 * MIN;
 // European AQI bands: good, fair, moderate, poor, very poor (a value on a border goes to the better band).
 const AQI = ["good", "fair", "moderate", "poor", "very poor"];
 
-const IDS = ["raining", "minutes_until_rain", "temperature", "windy", "air_poor", "pollen_high"].concat(TYPES.map((p) => "pollen_high_" + p));
+const IDS = ["raining", "rain_at", "temperature", "windy", "air_poor", "pollen_high"].concat(TYPES.map((p) => "pollen_high_" + p));
 
 // ---- Place ----
 
@@ -174,16 +174,19 @@ function spells(tl) {
   return out;
 }
 
-// Raining now, and the minutes until rain or snow (0 while it is wet; while dry to where the forecast ends, the
-// minutes to that end: "not within").
+// Raining now, and when rain or snow starts (epoch ms): the start of the next spell; while dry to where the forecast
+// ends, that end (marked dry, so "Rain within" is a known no); null while it is wet now (the spell has started, so
+// neither "within" nor "not within" is claimed). The app turns "Rain within" at its edges itself, so the time holds
+// until the forecast is stale.
 function rainFacts(w, now) {
-  if (!fresh(w, now)) return { raining: null, minutes_until_rain: null };
+  if (!fresh(w, now)) return { raining: null, rain_at: null };
   const tl = timeline(w, now);
-  if (!tl.length) return { raining: null, minutes_until_rain: null };
+  if (!tl.length) return { raining: null, rain_at: null };
   const cur = tl[0], first = tl.find((s) => s.wet);
-  const mins = first ? Math.max(0, Math.floor((first.t - now) / MIN)) : Math.floor((tl[tl.length - 1].end - now) / MIN);
-  const u = until(w, cur.end);
-  return { raining: { value: cur.wet, until: u }, minutes_until_rain: { value: mins, until: u, dry: !first } };
+  const raining = { value: cur.wet, until: until(w, cur.end) };
+  if (cur.wet) return { raining, rain_at: null };
+  const stale = until(w, Infinity);
+  return { raining, rain_at: first ? { value: first.t, until: stale } : { value: tl[tl.length - 1].end, until: stale, dry: true } };
 }
 
 function hourly(list, w, now, read) {
@@ -240,7 +243,7 @@ function outlast(facts) {
 function hold(facts, holdUntil) {
   if (holdUntil == null) return facts;
   const out = Object.assign({}, facts);
-  for (const id of ["raining", "minutes_until_rain"]) {
+  for (const id of ["raining", "rain_at"]) {
     const f = out[id];
     if (f && holdUntil > f.until) out[id] = Object.assign({}, f, { until: holdUntil });
   }
@@ -502,7 +505,11 @@ function flushSets() {
   try { after(SET_DELAY, flushSets); flushing = true; } catch (e) { log("facts: " + Object.keys(toSet).length + " left for the next run (" + e.message + ")"); toSet = {}; }
 }
 
-function shown(id, v) { return v === null ? "unknown" : id === "temperature" ? "set" : id === "minutes_until_rain" ? v + " min" : v ? "yes" : "no"; }
+function shown(id, v, now) {
+  if (v === null) return "unknown";
+  if (id === "rain_at") return v === "dry" ? "none ahead" : "in " + Math.max(0, Math.round((v - now) / MIN)) + " min";
+  return id === "temperature" ? "set" : v ? "yes" : "no";
+}
 
 function publish(f, now) {
   const before = get("facts", {});
@@ -513,13 +520,13 @@ function publish(f, now) {
   for (const id of IDS) {
     const x = f[id];
     const v = x ? x.value : null;
-    values[id] = v;
+    // A dry forecast's end moves with each forecast: kept as "dry", so only a change of the start ahead is logged.
+    values[id] = x && x.dry ? "dry" : v;
     if (needsSet(held[id], x, now)) toSet[id] = x;
     else delete toSet[id];
-    // The minutes count down every run: only a change between rain and no rain is logged.
     const was = before[id];
-    const moved = id === "minutes_until_rain" ? (was === null || was === undefined) !== (v === null) : id === "temperature" ? (was == null) !== (v === null) : was !== v;
-    if (moved) changed.push(id + " " + shown(id, v));
+    const moved = id === "temperature" ? (was == null) !== (v === null) : was !== values[id];
+    if (moved) changed.push(id + " " + shown(id, values[id], now));
   }
   storage.set("facts", values);
   if (changed.length) log("facts: " + changed.join(", "));
@@ -527,10 +534,11 @@ function publish(f, now) {
 }
 
 function yesNo(f) { return f ? t(f.value ? "yes" : "no") : t("unknown"); }
-function rainText(f) {
+function rainText(f, raining, now) {
+  if (raining && raining.value) return t("ui_now");
   if (!f) return t("unknown");
-  if (f.dry) return t("ui_rain_none", { h: Math.floor(f.value / 60) });
-  return f.value <= 0 ? t("ui_now") : t("ui_rain_in", { n: f.value });
+  const mins = Math.max(0, Math.floor((f.value - now) / MIN));
+  return f.dry ? t("ui_rain_none", { h: Math.floor(mins / 60) }) : t("ui_rain_in", { n: mins });
 }
 
 function show(w, f, trouble, now) {
@@ -538,7 +546,7 @@ function show(w, f, trouble, now) {
   const h = w ? hourAt(w.hours, now) : null;
   if (h && h.temp !== null) blocks.push({ type: "value", label: t("ui_now"), value: format.temperature(h.temp, 0), sub: t("ui_updated", { time: format.time(w.at) }) });
   if (trouble) blocks.push({ type: "note", text: t(trouble), tone: "warn" });
-  const items = [{ title: t("c_raining"), trailing: yesNo(f.raining) }, { title: t("ui_rain_next"), trailing: rainText(f.minutes_until_rain) }];
+  const items = [{ title: t("c_raining"), trailing: yesNo(f.raining) }, { title: t("ui_rain_next"), trailing: rainText(f.rain_at, f.raining, now) }];
   for (const id of ["windy", "air_poor", "pollen_high"]) items.push({ title: t("c_" + id), trailing: yesNo(f[id]) });
   blocks.push({ type: "list", label: t("ui_conditions"), items });
   blocks.push({ type: "note", text: t("ui_credit") });
