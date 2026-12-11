@@ -305,25 +305,25 @@ test("rain soon: once per spell, within How early, only in the day and while dry
   const w = weather(at(13, 10)); // 15-minute steps to 15:00, the first wet one 13:45; the hours wet from 14:00
   assert.match(ctx.soonStep(w, at(13, 20), emptyState(), OFF, 15).note, /dry for the next 15 min/);
   const first = ctx.soonStep(w, at(13, 35), emptyState(), OFF, 15);
-  assert.equal(first.messages[0].text, "Rain in 10 min");
+  assert.equal(first.messages[0].text, "Rain at 13:45");
   assert.equal(first.messages[0].key, "rain_ahead:spell:" + hour(13));
   assert.equal(first.messages[0].deadline, at(13, 45));
   assert.equal(first.messages[0].reason, "rain within 15 min");
   assert.deepEqual([...first.state.announced], [hour(13), hour(14), hour(15), hour(16)]);
   assert.match(ctx.soonStep(w, at(13, 40), first.state, OFF, 15).note, /already told/);
-  assert.equal(ctx.soonStep(w, at(13, 20), emptyState(), OFF, 30).messages[0].text, "Rain in 25 min");
+  assert.equal(ctx.soonStep(w, at(13, 20), emptyState(), OFF, 30).messages[0].text, "Rain at 13:45");
   assert.equal(ctx.soonStep(w, at(13, 20), emptyState(), OFF, 60).messages[0].reason, "rain within 60 min");
   assert.match(ctx.soonStep(w, at(14, 10), emptyState(), OFF, 15).note, /wet now/);
   assert.match(ctx.soonStep(weather(at(9)), at(13, 20), emptyState(), OFF, 60).note, /no fresh forecast/);
   // Without the 15-minute steps: the hours.
   const hourly = (fetched) => ({ ...weather(fetched), quarters: [] });
   const byHour = ctx.soonStep(hourly(at(13)), at(13, 20), emptyState(), OFF, 60);
-  assert.equal(byHour.messages[0].text, "Rain in 40 min");
+  assert.equal(byHour.messages[0].text, "Rain at 14:00");
   assert.equal(byHour.messages[0].key, "rain_ahead:spell:" + hour(14));
   assert.deepEqual([...byHour.state.announced], [hour(14), hour(15), hour(16)]);
   assert.match(ctx.soonStep(hourly(at(13)), at(13, 20), emptyState(), OFF, 15).note, /dry for the next 15 min/);
-  assert.equal(ctx.soonStep(hourly(at(18)), at(18, 10), byHour.state, OFF, 60).messages[0].text, "Rain in 50 min");
-  assert.equal(ctx.soonStep(hourly(at(13)), at(13, 59) + 30000, emptyState(), OFF, 15).messages[0].text, "Rain in 1 min");
+  assert.equal(ctx.soonStep(hourly(at(18)), at(18, 10), byHour.state, OFF, 60).messages[0].text, "Rain at 19:00");
+  assert.equal(ctx.soonStep(hourly(at(13)), at(13, 59) + 30000, emptyState(), OFF, 15).messages[0].text, "Rain at 14:00");
   for (const t of [at(7, 30), at(22, 10)]) assert.match(ctx.soonStep(hourly(t), t, emptyState(), OFF, 60).note, /outside/);
   const old = { ...emptyState(), announced: [hour(14) - 86400, hour(23) - 86400] };
   assert.deepEqual([...ctx.soonStep(hourly(at(13)), at(13, 20), old, OFF, 60).state.announced], [hour(14), hour(15), hour(16)]);
@@ -360,11 +360,11 @@ test("parity: snow, Dutch and the 12 hour clock", () => {
   const snowy = { ...w, hours: w.hours.map((x) => (x.t === hour(14) ? { ...x, snow: 0.4 } : x)) };
   assert.equal(ctx.morning(snowy, at(8), emptyState(), false, OFF).messages[0].text, "Snow 14:00 to 17:00");
   const snowyHours = { ...snowy, at: at(13), quarters: [] };
-  assert.equal(ctx.soonStep(snowyHours, at(13, 20), emptyState(), OFF, 60).messages[0].text, "Snow in 40 min");
+  assert.equal(ctx.soonStep(snowyHours, at(13, 20), emptyState(), OFF, 60).messages[0].text, "Snow at 14:00");
   const nl = plugin({ dutch: true }).ctx;
   assert.equal(nl.morning(w, at(8), emptyState(), false, OFF).messages[0].text, "Regen 14:00 tot 17:00");
   assert.equal(nl.morning(w, at(8), emptyState(), false, OFF).messages[0].title, "Weer");
-  assert.equal(nl.soonStep({ ...w, at: at(13), quarters: [] }, at(13, 20), emptyState(), OFF, 60).messages[0].text, "Regen over 40 min");
+  assert.equal(nl.soonStep({ ...w, at: at(13), quarters: [] }, at(13, 20), emptyState(), OFF, 60).messages[0].text, "Regen om 14:00");
   const us = plugin({ h12: true }).ctx;
   assert.equal(us.leavingStep(w, at(12), emptyState(), "x", "x", OFF).messages[0].text, "Rain from 2:00 PM");
 });
@@ -513,7 +513,7 @@ test("trigger rain_soon fires once when rain within 15 min turns yes (How early 
   assert.equal(h.fired.length, 1);
 });
 
-test("How early 30: the trigger follows rain within 30 min, the tick tells Rain in 25 min", async () => {
+test("How early 30: the trigger follows rain within 30 min, the tick tells Rain at 13:45", async () => {
   const h = plugin({ now: at(13, 20), settings: { how_early: "30 min" } });
   h.shared.w = weather(at(13, 10));
   h.shared.tried = at(13, 10);
@@ -524,7 +524,7 @@ test("How early 30: the trigger follows rain within 30 min, the tick tells Rain 
   assert.deepEqual(h.fired.map((f) => f.id), ["rain_soon"]);
   assert.ok(h.logs.includes("trigger rain_soon: rain within 30 min"));
   const soon = h.sent.find((m) => m.key === "rain_ahead:spell:" + hour(13));
-  assert.equal(soon.message, "Rain in 25 min");
+  assert.equal(soon.message, "Rain at 13:45");
   assert.equal(soon.reason, "rain within 30 min");
 });
 

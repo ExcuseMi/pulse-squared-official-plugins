@@ -308,7 +308,8 @@ function soonStep(w, now, state, off, lead) {
   let marked = mark(hours, { from: from + 3600 }, now, mark(hours, { from }, now, state, off), off);
   if (h && wet(h)) marked = mark(hours, { from }, now, state, off);
   if (!marked.announced.includes(from)) marked = Object.assign({}, marked, { announced: marked.announced.concat(from).sort((x, y) => x - y) });
-  return step([rainMsg(t("rain_soon", { what: what(snow), minutes }), "spell:" + from, start, t("reason_soon", { minutes: lead }))],
+  // A clock time, not "in N min": the message may reach the watch later, or be read later, and stays right.
+  return step([rainMsg(t("rain_soon", { what: what(snow), at: clock(start / 1000) }), "spell:" + from, start, t("reason_soon", { minutes: lead }))],
     marked, "rain soon: " + (snow ? "snow" : "rain") + " at " + hhmm(start / 1000, off) + ", in " + minutes + " min (how early " + lead + ")");
 }
 
