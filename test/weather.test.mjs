@@ -299,13 +299,148 @@ test("precipitation moments: each spell after now with its kind, start and end; 
   assert.equal(plugin({ dutch: true }).ctx.spellMoments(wintry, at(13, 20))[1].values.kind, "Sneeuw");
 });
 
+// ---------------- The same rain: a dry break of at most an hour ----------------
+
+// A made-up forecast from [from] (epoch ms): 15-minute steps, one letter each (. dry, r rain, s snow, h hail: snow and
+// hail count for the whole hour), dry after them.
+function sky(from, text) {
+  const q0 = from / 1000, h0 = Math.floor(q0 / 3600) * 3600, n = Math.max(24, text.length);
+  const steps = Array.from({ length: n }, (_, i) => ({ t: q0 + i * 900, k: text[i] ?? "." }));
+  const inHour = (t, k) => steps.some((x) => x.k === k && x.t >= t && x.t < t + 3600);
+  const time = Array.from({ length: 48 }, (_, i) => h0 + i * 3600);
+  return {
+    utc_offset_seconds: OFF,
+    hourly: {
+      time, precipitation: time.map(() => 0), precipitation_probability: time.map(() => 0), temperature_2m: time.map(() => 8), wind_gusts_10m: time.map(() => 10),
+      snowfall: time.map((t) => (inHour(t, "s") ? 0.5 : 0)), weather_code: time.map((t) => (inHour(t, "h") ? 96 : 3)),
+    },
+    minutely_15: { time: steps.map((x) => x.t), precipitation: steps.map((x) => (x.k === "." ? 0 : 0.6)) },
+  };
+}
+// The kept forecast made of it, and its moments as [key, kind, at, end].
+function skyW(from, text, h) { const f = h.ctx.parseForecast(JSON.stringify(sky(from, text))); return { lat: 45, lon: 10, at: from, off: f.off, hours: f.hours, quarters: f.quarters, air: [] }; }
+const brief = (list) => [...list].map((m) => [m.key, m.attrs.kinds[0], m.at, m.end]);
+// Runs a whole plugin: h.sky is what Open-Meteo says from the current quarter on.
+function rainy(opts = {}) {
+  const h = plugin({ uses: [], ...opts, route: (url) => ok(url.includes("air-quality") ? AIR : JSON.stringify(sky(Math.floor(h.now / 900000) * 900000, h.sky))) });
+  h.run = async (now, text) => { h.now = now; h.sky = text; await h.tick(); };
+  h.ahead = () => brief(h.published[h.published.length - 1].list);
+  return h;
+}
+
+test("same rain: a dry break of one step or of an hour joins, a longer one is a new spell; the end covers the breaks", () => {
+  const h = plugin();
+  const list = (text) => brief(h.ctx.spellMoments(skyW(at(9), text, h), at(9)));
+  assert.deepEqual(list("..rr.rr"), [["spell", "rain", at(9, 30), at(10, 45)]]);
+  assert.deepEqual(list("..rr....rr"), [["spell", "rain", at(9, 30), at(11, 30)]]);
+  assert.deepEqual(list("..rr.....rr"), [["spell", "rain", at(9, 30), at(10)], ["spell", "rain", at(11, 15), at(11, 45)]]);
+  // Raining now: what comes after a short break goes on with it.
+  assert.deepEqual(list("r.r"), []);
+  assert.deepEqual(list("r....r"), []);
+  assert.deepEqual(list("r.....r"), [["spell", "rain", at(10, 30), at(10, 45)]]);
+});
+
+test("same rain: the first rain of the day is still told, once", async () => {
+  const h = rainy();
+  await h.run(at(15, 27), "...r.rr");
+  assert.deepEqual(h.ahead(), [["spell", "rain", at(16), at(17)]]);
+  await h.run(at(15, 42), "..r.rr");
+  assert.equal(h.published.length, 1, "the same moment");
+  await h.run(at(16, 1), "r.rr");
+  assert.deepEqual(h.ahead(), [], "the rain has begun, its restart at 16:30 is no moment");
+});
+
+test("same rain: a new forecast that is dry now and wet again soon is no new moment (rain at 18:15 after rain until 17:45)", async () => {
+  const h = rainy();
+  await h.run(at(17, 43), "rrrr");
+  assert.equal(h.conditions.raining.value, true);
+  await h.run(at(17, 58), "..rrrr");
+  assert.deepEqual(h.ahead(), []);
+  // The facts stay with the forecast: dry now, rain at 18:15; the log says why it is no moment, once.
+  assert.equal(h.conditions.raining.value, false);
+  assert.equal(h.conditions.rain_at.value, at(18, 15));
+  await h.run(at(18, 2), ".rrrr");
+  assert.equal(h.logs.filter((l) => /same rain as before/.test(l)).length, 1, h.logs.join("\n"));
+  // The rain stays away for over an hour after 17:45: then it is new rain.
+  await h.run(at(18, 17), "..rrrr");
+  assert.deepEqual(h.ahead(), [], "18:45 is an hour after it");
+  await h.run(at(18, 32), "..rrrr");
+  assert.deepEqual(h.ahead(), [["spell", "rain", at(19), at(20)]]);
+});
+
+test("same rain: kept over a restart of the plugin and for another watch, not far away", async () => {
+  const h = rainy();
+  await h.run(at(17, 43), "rrrr");
+  assert.deepEqual(h.shared.wet, { lat: 45, lon: 10, until: at(17, 45), kind: "rain" });
+  const copy = () => JSON.parse(JSON.stringify(h.shared));
+  const again = rainy({ store: h.store, shared: copy() });
+  await again.run(at(17, 58), "..rrrr");
+  assert.deepEqual(again.ahead(), []);
+  const other = rainy({ shared: copy() });
+  await other.run(at(17, 58), "..rrrr");
+  assert.deepEqual(other.ahead(), []);
+  // About 11 km on it is the same rain, about 55 km on it is not.
+  const near = rainy({ shared: copy(), location: FAR });
+  await near.run(at(17, 58), "..rrrr");
+  assert.deepEqual(near.ahead(), []);
+  const far = rainy({ shared: copy(), location: { latitude: 45.5, longitude: 10 } });
+  await far.run(at(17, 58), "..rrrr");
+  assert.deepEqual(far.ahead(), [["spell", "rain", at(18, 15), at(19, 15)]]);
+});
+
+test("same rain: past midnight", async () => {
+  const h = rainy();
+  await h.run(at(23, 50), "rr");
+  await h.run(at(0, 5, 1), "..rr");
+  assert.deepEqual(h.ahead(), []);
+  await h.run(at(0, 20, 1), "....rr");
+  assert.deepEqual(h.ahead(), [["spell", "rain", at(1, 15, 1), at(1, 45, 1)]]);
+});
+
+test("same rain: hail or snow after rain is still told, under a key of its own; rain after hail and hail again are not", async () => {
+  const h = plugin();
+  const list = (text) => brief(h.ctx.spellMoments(skyW(at(9), text, h), at(9)));
+  assert.deepEqual(list("rrr.h"), [["change", "hail", at(10), at(10, 15)]]);
+  assert.deepEqual(list("rrr.s"), [["change", "snow", at(10), at(10, 15)]]);
+  assert.deepEqual(list("..r.h"), [["spell", "rain", at(9, 30), at(9, 45)], ["change", "hail", at(10), at(10, 15)]]);
+  assert.deepEqual(list("hhh.r"), []);
+  assert.deepEqual(list("hhh.h"), []);
+  assert.deepEqual(list("sss.h"), [["change", "hail", at(10), at(10, 15)]]);
+  // Over runs, with a new forecast that says dry in between.
+  for (const [k, kind] of [["h", "hail"], ["s", "snow"]]) {
+    const p = rainy();
+    await p.run(at(16, 50), ""); // the hours (which tell hail and snow) are asked again at 17:58
+    await p.run(at(17, 43), "rr");
+    await p.run(at(17, 58), "..." + k + k);
+    assert.deepEqual(p.ahead(), [["change", kind, at(18, 30), at(19)]]);
+    await p.run(at(18, 31), k + ".." + k);
+    assert.deepEqual(p.ahead(), [], "told already");
+    await p.run(at(18, 46), "..r");
+    assert.deepEqual(p.ahead(), [], "rain after " + kind);
+  }
+});
+
+test("a start that a new forecast brings within 15 min is given while it is ahead (the app then fires at once)", async () => {
+  const h = rainy();
+  await h.run(at(15, 42), "........");
+  assert.deepEqual(h.ahead(), []);
+  await h.run(at(15, 57), ".rr");
+  assert.deepEqual(h.ahead(), [["spell", "rain", at(16), at(16, 30)]]);
+  // Seen only once it has begun: nothing to give.
+  const late = rainy();
+  await late.run(at(15, 42), "........");
+  await late.run(at(15, 57), "rrr");
+  assert.deepEqual(late.ahead(), []);
+  assert.equal(late.conditions.raining.value, true);
+});
+
 test("manifest: the moment precipitation as the interface describes it, the rain_starts triggers gone", () => {
   assert.match(MANIFEST, /moments:\n    - id: precipitation\n      group: weather\n[^]*?lead: before\n      late: 0\n      tolerance: 90\n/);
   assert.match(MANIFEST, /\{id: kinds, type: enum, multi: true, options: \[any, rain, snow, hail\], labels: k_/);
   assert.match(MANIFEST, /\{id: before, type: duration, picks: \[15, 30, 60, 120, 180\]/);
   assert.doesNotMatch(MANIFEST, /rain_starts|settings:|how_early|say_dry|watch\.notify|^  sources:/m);
   assert.match(MANIFEST, /^spi: 0\.5\.0$/m);
-  assert.match(MANIFEST, /^version: 0\.2\.2$/m);
+  assert.match(MANIFEST, /^version: 0\.2\.3$/m);
   for (const k of ["any", "rain", "snow", "hail"]) assert.ok(EN["k_" + k] && NL["k_" + k], k);
 });
 

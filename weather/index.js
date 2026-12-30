@@ -3,7 +3,8 @@
 // air_poor_today, and typed facts for conditions. It sends nothing to the watch itself. The README lists the details.
 // A run (every 15 min, on start, the watch connecting): the forecast at most hourly (sooner after a move over 5 km, never
 // twice in 10 min), the rain steps once per quarter. Only the phone's coarse location (0.05 degree), never logged.
-// storage.shared (all watches, so one fetch): "w" the forecast, "tried", "rain" the rain steps, "backoff". storage (per
+// storage.shared (all watches, so one fetch): "w" the forecast, "tried", "rain" the rain steps, "backoff", "wet" when and
+// where it last was raining. storage (per
 // watch): "state" what was fired, "run" the schedule, "facts" the last values, "held" what the app was given, "pub" the
 // last published moments.
 
@@ -21,6 +22,9 @@ const FORECAST_HOURS = 48, AIR_HOURS = 24;
 // Each facts.set is a write in the app (10 to 50 ms on a phone, counted in the plugin's 200 ms a call): only the
 // changed ones and those running out within RESET, at most SETS a call and for SET_MS, the rest a second later.
 const RESET = 25 * MIN, SETS = 4, SET_MS = 50, SET_DELAY = 1000;
+// Rain that starts again after a dry break of at most this long is the same rain: no new moment. An hour: showers
+// come and go within it and the 15-minute steps waver by a few; it is also one dry step where only the hours reach.
+const BREAK = HOUR;
 const RAIN_MM = 0.2, RAIN_P = 60, RAIN_Q = 0.1, GUST = 50;
 // WMO weather codes with hail (thunderstorm with slight or heavy hail).
 const HAIL = [96, 99];
@@ -160,18 +164,34 @@ function timeline(w, now) {
   return out;
 }
 
-// Spells of rain, snow or hail in a timeline: {from, to (null: still wet where the forecast ends), kind}; hail over
-// snow over rain.
+// Spells of rain, snow or hail in a timeline: {key, from, to (null: still wet where the forecast ends), kind}; hail over
+// snow over rain. A dry break of at most [gap] does not end a spell, except when it goes on as a higher kind (hail after
+// rain): that part is a spell of its own, with the key "change". [last]: the rain before the timeline (rainSeen).
 const RANK = { rain: 0, snow: 1, hail: 2 };
-function spells(tl) {
+function spells(tl, gap = 0, last = null) {
   const out = [];
-  let open = null;
+  let run = last && { from: 0, to: last.until, kind: last.kind }, before = false;
   for (const s of tl) {
-    if (s.wet && !open) { open = { from: s.t, to: null, kind: s.kind }; out.push(open); }
-    else if (s.wet && RANK[s.kind] > RANK[open.kind]) open.kind = s.kind;
-    else if (!s.wet && open) { open.to = s.t; open = null; }
+    if (s.wet) {
+      const joins = run && s.t - run.to <= gap, higher = run && RANK[s.kind] > RANK[run.kind];
+      if (before || (joins && !higher)) { if (higher) run.kind = s.kind; }
+      else { run = { key: joins ? "change" : "spell", from: s.t, to: null, kind: s.kind }; out.push(run); }
+      run.to = s.end;
+    }
+    before = s.wet;
   }
+  if (before) run.to = null;
   return out;
+}
+
+// The last rain: {lat, lon, until (the end of the quarter it was raining in), kind (the highest of that rain)}. [kept]
+// is what an earlier run saw, so it holds when a new forecast calls those steps dry, and after a restart; not 25 km away.
+function rainSeen(kept, w, now) {
+  const near = kept && km(kept, w) <= FAR_KM && kept.until <= now + QUARTER ? kept : null;
+  const cur = fresh(w, now) ? timeline(w, now)[0] : null;
+  if (!cur || !cur.wet) return near;
+  const same = near && quarterStart(now) - near.until <= BREAK && RANK[near.kind] > RANK[cur.kind];
+  return { lat: w.lat, lon: w.lon, until: quarterStart(now) + QUARTER, kind: same ? near.kind : cur.kind };
 }
 
 // Raining now, and when rain or snow starts (epoch ms): the start of the next spell; while dry to where the forecast
@@ -267,14 +287,15 @@ function hhmm(ms, off) { const l = local(ms, off); return String(l.hour).padStar
 
 // ---- Moments: each spell ahead, for the app to fire the chosen minutes before ----
 
-// The spells starting after now. One key for all spells: the app takes a spell moved by up to 90 min (tolerance) as
-// the same one, so a forecast that shifts a start fires nothing twice.
-function spellMoments(w, now) {
+// The spells starting after now, not those that go on with the rain of now or of the last hour ([last]). One key for
+// all spells: the app takes a spell moved by up to 90 min (tolerance) as the same one, so a forecast that shifts a start
+// fires nothing twice. "change" has its own, or the app would take hail soon after rain for the rain it already told.
+function spellMoments(w, now, last = null) {
   if (!w || !fresh(w, now)) return [];
-  return spells(timeline(w, now)).filter((s) => s.from > now).map((s) => {
+  return spells(timeline(w, now), BREAK, last).filter((s) => s.from > now).map((s) => {
     const values = { kind: t(s.kind), start: s.from };
     if (s.to !== null) values.end = s.to;
-    return { key: "spell", at: s.from, ...(s.to !== null ? { end: s.to } : {}), attrs: { kinds: [s.kind] }, values };
+    return { key: s.key, at: s.from, ...(s.to !== null ? { end: s.to } : {}), attrs: { kinds: [s.kind] }, values };
   });
 }
 
@@ -476,6 +497,15 @@ function publishMoments(list) {
   } catch (e) { log("moments refused: " + (e && e.message)); }
 }
 
+// Says once per start why rain ahead is no moment.
+let sameRain = null;
+function noteSameRain(f, list, now) {
+  const start = f.raining && !f.raining.value && f.rain_at && !f.rain_at.dry ? f.rain_at.value : null;
+  if (start === null || start <= now || list.some((m) => m.at === start)) { sameRain = null; return; }
+  if (sameRain !== start) log("moments: rain " + shown("rain_at", start, now) + " is the same rain as before (dry for an hour at most)");
+  sameRain = start;
+}
+
 // "held": [value, until] by id. The first run after a start sets every one (the app may have dropped them).
 let toSet = {};
 let flushing = false, started = false;
@@ -575,7 +605,13 @@ async function tick(why) {
   const holdUntil = asked != null && validUntil(asked) > now ? validUntil(asked) : null;
   const f = hold(outlast(factSet(w, now)), holdUntil);
   publish(f, now);
-  if (w) publishMoments(spellMoments(w, now));
+  if (w) {
+    const kept = shared("wet"), last = rainSeen(kept, w, now);
+    if (last && last !== kept) storage.shared.set("wet", last);
+    const list = spellMoments(w, now, last);
+    publishMoments(list);
+    noteSameRain(f, list, now);
+  }
   const trouble = l.kind === "no_location" ? "ui_no_location" : l.kind === "rate_limited" ? "ui_rate_limited" : l.kind === "failed" && !l.w ? "ui_failed" : null;
   show(w, f, trouble, now);
 

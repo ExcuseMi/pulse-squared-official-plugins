@@ -6,7 +6,11 @@ app suggests a few), so the person sees and changes all of them in one place.
 
 - Moment `precipitation` "Rain or snow coming": each spell ahead (48 h) with `kind` (rain, snow or hail), `start` and
   `end`; the app fires it `before` (15 min to 3 h) the start, for the `kinds` picked. The 15-minute steps where they
-  reach, then the hours. One key for every spell: a start that moves up to 90 min is the same spell.
+  reach, then the hours. A start that moves up to 90 min is the same spell.
+  Rain that starts again after a dry break of at most an hour is the same rain: no new moment, and `end` is the end
+  after the breaks. This also holds when a new forecast calls the last steps dry and after a restart, within 25 km.
+  Snow after rain, or hail after rain or snow, is a moment of its own after such a break. "Rain within" and `raining`
+  still follow the forecast step by step.
 - Triggers (event): `rain_today` at the check time `at` a routine sets (08:00 by default) when rain or snow comes
   before 22:00 (values `start`, `forecast` "Rain 14:00 to 17:00"); `pollen_high_today` (param `kinds`, value `types`)
   and `air_poor_today` (value `level`), once a day each from 07:00 about the rest of the day.

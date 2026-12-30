@@ -1,7 +1,7 @@
 # Weather for your routines, from Open-Meteo (free, no account): moments, triggers and conditions, nothing sent by itself.
 id: weather
 name: Weather
-version: 0.2.2
+version: 0.2.3
 # The plugin interface version it was written for.
 spi: 0.5.0
 description: "Weather for your routines: rain, snow or hail coming (15 min to 3 h before), rain today, pollen high today and poor air today, and conditions (raining, rain within, colder than, windy, poor air, pollen high). It sends nothing to the watch by itself: a routine does. Uses the phone's coarse location (about 5 km) and the free Open-Meteo forecast, no account."
