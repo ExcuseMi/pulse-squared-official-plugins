@@ -6,7 +6,12 @@ app suggests a few), so the person sees and changes all of them in one place.
 
 - Moment `precipitation` "Rain or snow coming": each spell ahead (48 h) with `kind` (rain, snow or hail), `start` and
   `end`; the app fires it `before` (15 min to 3 h) the start, for the `kinds` picked. The 15-minute steps where they
-  reach, then the hours. A start that moves up to 90 min is the same spell.
+  reach (6 h), then the hours. A start that moves up to 90 min is the same spell.
+  The steps are the mean of the models with real 15-minute rain that cover the place, wet from 0.1 mm: DWD ICON-D2
+  (Central Europe, Belgium and the Netherlands included) and Météo-France AROME HD (France and around it, about 5 h ahead).
+  Elsewhere they are Open-Meteo's best match: real steps in North America, and where only
+  hours exist the hour split in four, so the start is then the whole hour. A start is a forecast, often half an hour
+  off: the suggested message says "about 18:00".
   Rain that starts again after a dry break of at most an hour is the same rain: no new moment, and `end` is the end
   after the breaks. This also holds when a new forecast calls the last steps dry and after a restart, within 25 km.
   Snow after rain, or hail after rain or snow, is a moment of its own after such a break. "Rain within" and `raining`
@@ -22,11 +27,13 @@ app suggests a few), so the person sees and changes all of them in one place.
 - Suggestion (off until turned on): a watch message 15 min before rain, snow or hail while not home and not asleep.
 - No settings.
 - Network: only `api.open-meteo.com` and `air-quality-api.open-meteo.com`. The forecast at most hourly (sooner after
-  a move over 5 km, never twice within 10 min); the 15-minute rain steps once per quarter. The phone's coarse location
+  a move over 5 km, never twice within 10 min); the 15-minute rain steps once per quarter, all models in one
+  request. The phone's coarse location
   is rounded to 0.05 degree (about 5 km) and never logged. Several watches at once: one forecast for all of them, each
   watch gets its own triggers and conditions.
 - Failures: offline or HTTP errors keep the kept forecast (within 25 km) and try again after 10 min; an answer that is
   not Open-Meteo's is a failure; no location uses the kept forecast; HTTP 429 waits its Retry-After (at most 6 h) or 1 h.
+  HTTP 400 (a rain model Open-Meteo no longer knows): a day without the two models, with the best match alone.
 
 ## Differences from the built-in weather
 
@@ -54,5 +61,7 @@ pollen, air quality, parsing, schedule, rain check) against this plugin: `test/w
     moment the app fires at its own time, from the 15-minute steps where they reach.
 11. Rain today: checked at each time a routine sets (any time; built-in: one setting).
 12. Log: one line with the facts that changed (built-in: a line per fact after each fetch). No Remote help part.
-13. Its page shows the temperature now, the main conditions and the Open-Meteo credit; the built-in page also had the
+13. Rain, its chance, snow and hail of an hour or a step count for the time before the one Open-Meteo names ("preceding
+    hour sum"); the built-in and this plugin up to 0.2.3 took them for the time after it, an hour or a quarter late.
+14. Its page shows the temperature now, the main conditions and the Open-Meteo credit; the built-in page also had the
     location state, last fetch and settings.

@@ -1,7 +1,7 @@
 # Weather for your routines, from Open-Meteo (free, no account): moments, triggers and conditions, nothing sent by itself.
 id: weather
 name: Weather
-version: 0.2.3
+version: 0.2.4
 # The plugin interface version it was written for.
 spi: 0.5.0
 description: "Weather for your routines: rain, snow or hail coming (15 min to 3 h before), rain today, pollen high today and poor air today, and conditions (raining, rain within, colder than, windy, poor air, pollen high). It sends nothing to the watch by itself: a routine does. Uses the phone's coarse location (about 5 km) and the free Open-Meteo forecast, no account."
@@ -193,10 +193,10 @@ strings:
     v_level: "Level"
     sg_rain: "Rain warning when you are out"
     sg_rain_about: "A message on the watch 15 min before rain, snow or hail starts, when you are not at home and not asleep"
-    sg_rain_msg_title: "{kind} at {start}"
+    sg_rain_msg_title: "{kind} about {start}"
     sg_rain_msg_text: "Take a coat or an umbrella"
     ui_rain_next: "Rain or snow"
-    ui_rain_in: "in {n} min"
+    ui_rain_in: "in about {n} min"
     ui_rain_none: "not within {h} h"
     yes: "Yes"
     no: "No"
@@ -314,10 +314,10 @@ strings:
     v_level: "Niveau"
     sg_rain: "Regenwaarschuwing als je weg bent"
     sg_rain_about: "Een bericht op het horloge 15 min voor er regen, sneeuw of hagel begint, als je niet thuis bent en niet slaapt"
-    sg_rain_msg_title: "{kind} om {start}"
+    sg_rain_msg_title: "{kind} rond {start}"
     sg_rain_msg_text: "Neem een jas of paraplu mee"
     ui_rain_next: "Regen of sneeuw"
-    ui_rain_in: "over {n} min"
+    ui_rain_in: "over ongeveer {n} min"
     ui_rain_none: "niet binnen {h} u"
     yes: "Ja"
     no: "Nee"

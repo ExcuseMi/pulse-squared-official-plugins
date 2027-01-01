@@ -4,21 +4,29 @@
 // A run (every 15 min, on start, the watch connecting): the forecast at most hourly (sooner after a move over 5 km, never
 // twice in 10 min), the rain steps once per quarter. Only the phone's coarse location (0.05 degree), never logged.
 // storage.shared (all watches, so one fetch): "w" the forecast, "tried", "rain" the rain steps, "backoff", "wet" when and
-// where it last was raining. storage (per
+// where it last was raining, "plain" when Open-Meteo last refused the rain models. storage (per
 // watch): "state" what was fired, "run" the schedule, "facts" the last values, "held" what the app was given, "pub" the
 // last published moments.
 
 const FORECAST = "https://api.open-meteo.com/v1/forecast";
 const AIR = "https://air-quality-api.open-meteo.com/v1/air-quality";
 const HOURLY = "precipitation,precipitation_probability,temperature_2m,wind_gusts_10m,snowfall,weather_code";
+// Models with 15-minute rain of their own: DWD ICON-D2 (Central Europe, its hourly RUC runs included) and Meteo-France
+// AROME HD (France and around it, about 5 h ahead). For Belgium, the Netherlands, the UK and the Nordics best_match has
+// only hours, each split in four equal steps. A model that does not cover the place is left out of the answer; with one
+// model left the names have no suffix. North America: best_match has real steps there. A name Open-Meteo does not know
+// refuses the whole request (HTTP 400): then best_match alone for a day.
+const RAIN_MODELS = ["dwd_icon_d2", "meteofrance_arome_france_hd_15min"];
+const MODELS = "&models=best_match," + RAIN_MODELS.join(",");
 // Pollen bands in grains/m3, from this value up: low, moderate, high, very high (the app's AirLevels).
 const POLLEN = { alder: [1, 10, 50, 200], birch: [1, 10, 80, 200], grass: [1, 30, 50, 150], mugwort: [1, 10, 30, 100], olive: [1, 10, 50, 200], ragweed: [1, 5, 20, 50] };
 const TYPES = Object.keys(POLLEN);
 const MIN = 60000, QUARTER = 15 * MIN, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const MAX_AGE = 3 * HOUR, REFRESH = HOUR, SPACING = 10 * MIN, MARGIN = 20 * MIN, RATE_WAIT = HOUR;
 const MOVE_KM = 5, FAR_KM = 25;
-// Hours asked from the current one: the 48 h the moments look ahead; air to 22:00 plus 3 h.
-const FORECAST_HOURS = 48, AIR_HOURS = 24;
+// Hours asked from the current one: the 48 h the moments look ahead and one more (parseForecast); air to 22:00 plus 3 h.
+// The steps asked are 6 h and 2 h ahead, and the one before now.
+const FORECAST_HOURS = 49, AIR_HOURS = 24, FORECAST_STEPS = 25, RAIN_STEPS = 9;
 // Each facts.set is a write in the app (10 to 50 ms on a phone, counted in the plugin's 200 ms a call): only the
 // changed ones and those running out within RESET, at most SETS a call and for SET_MS, the rest a second later.
 const RESET = 25 * MIN, SETS = 4, SET_MS = 50, SET_DELAY = 1000;
@@ -55,12 +63,12 @@ function km(a, b) {
   return 12742 * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
-function forecastUrl(p) {
+function forecastUrl(p, models = MODELS) {
   return FORECAST + "?latitude=" + p.lat + "&longitude=" + p.lon + "&hourly=" + HOURLY +
-    "&minutely_15=precipitation&forecast_minutely_15=24&forecast_hours=" + FORECAST_HOURS + "&timezone=auto&timeformat=unixtime";
+    "&minutely_15=precipitation&forecast_minutely_15=" + FORECAST_STEPS + "&forecast_hours=" + FORECAST_HOURS + "&timezone=auto&timeformat=unixtime" + models;
 }
-function rainUrl(p) {
-  return FORECAST + "?latitude=" + p.lat + "&longitude=" + p.lon + "&minutely_15=precipitation&forecast_minutely_15=8&timezone=auto&timeformat=unixtime";
+function rainUrl(p, models = MODELS) {
+  return FORECAST + "?latitude=" + p.lat + "&longitude=" + p.lon + "&minutely_15=precipitation&forecast_minutely_15=" + RAIN_STEPS + "&timezone=auto&timeformat=unixtime" + models;
 }
 function airUrl(p) {
   return AIR + "?latitude=" + p.lat + "&longitude=" + p.lon + "&hourly=european_aqi," + TYPES.map((t) => t + "_pollen").join(",") +
@@ -86,26 +94,38 @@ function nums(o, k) {
 }
 function at(a, i) { return i < a.length ? a[i] : null; }
 
+// best_match's values, named with or without the model.
+function best(o, k) { return nums(o, k + "_best_match" in o ? k + "_best_match" : k); }
+
+// The rain steps, each {t: its start, mm}; Open-Meteo names a step by its end ("preceding 15 minutes sum"). The rule for
+// several models: the mean of the 15-minute models that have the step ([own]: how many), best_match where none has.
 function parseQuarters(o) {
   const q = o && o.minutely_15;
   const t = times(q, "time");
   if (!t) return null;
-  const mm = nums(q, "precipitation");
-  return t.map((s, i) => ({ t: s, mm: at(mm, i) }));
+  const mm = best(q, "precipitation"), models = RAIN_MODELS.map((m) => nums(q, "precipitation_" + m));
+  return t.map((s, i) => {
+    const own = models.map((m) => at(m, i)).filter((v) => v !== null);
+    if (!own.length) return { t: s - QUARTER / 1000, mm: at(mm, i) };
+    return { t: s - QUARTER / 1000, mm: Math.round(own.reduce((a, b) => a + b, 0) / own.length * 100) / 100, own: own.length };
+  });
 }
+function stepsText(qs) { return qs.length + " quarters (" + qs.filter((q) => q.own).length + " from 15-minute models)"; }
 
+// The hours, each {t: its start}. Rain, its chance, snow and the code of an hour are in the next one: Open-Meteo gives them
+// for the hour before the time named. So the last hour has none and is left out.
 function parseForecast(text) {
   const o = obj(text);
   const h = o && o.hourly;
   const t = times(h, "time");
   if (!t) return null;
-  const mm = nums(h, "precipitation"), p = nums(h, "precipitation_probability"), temp = nums(h, "temperature_2m");
-  const gust = nums(h, "wind_gusts_10m"), snow = nums(h, "snowfall"), code = nums(h, "weather_code");
+  const mm = best(h, "precipitation"), p = best(h, "precipitation_probability"), temp = best(h, "temperature_2m");
+  const gust = best(h, "wind_gusts_10m"), snow = best(h, "snowfall"), code = best(h, "weather_code");
   return {
     off: typeof o.utc_offset_seconds === "number" ? o.utc_offset_seconds : 0,
-    hours: t.map((s, i) => {
-      const x = { t: s, mm: at(mm, i), p: at(p, i), temp: at(temp, i), gust: at(gust, i), snow: at(snow, i) };
-      if (at(code, i) !== null) x.code = at(code, i);
+    hours: t.slice(0, -1).map((s, i) => {
+      const x = { t: s, mm: at(mm, i + 1), p: at(p, i + 1), temp: at(temp, i), gust: at(gust, i), snow: at(snow, i + 1) };
+      if (at(code, i + 1) !== null) x.code = at(code, i + 1);
       return x;
     }),
     quarters: parseQuarters(o) || [],
@@ -407,9 +427,15 @@ async function getText(url) {
     storage.shared.set("backoff", Date.now() + (after > 0 ? Math.min(after * 1000, 6 * HOUR) : RATE_WAIT));
     throw problem("rate limited", true);
   }
+  if (r.status === 400 && url.includes(MODELS)) {
+    storage.shared.set("plain", Date.now());
+    throw problem("HTTP 400, the next request is without the 15-minute models");
+  }
   if (!r.ok) throw problem("HTTP " + r.status);
   try { return await r.text(); } catch (e) { throw problem("no answer"); }
 }
+
+function modelsNow(now) { const p = shared("plain"); return p != null && now >= p && now - p < DAY ? "" : MODELS; }
 
 function limited(now) { const b = shared("backoff"); return b != null && now < b; }
 
@@ -427,7 +453,7 @@ async function load(point, now) {
   if (limited(now)) return { w: usable, kind: "rate_limited", reason };
   storage.shared.set("tried", now);
   try {
-    const f = parseForecast(await getText(forecastUrl(point)));
+    const f = parseForecast(await getText(forecastUrl(point, modelsNow(now))));
     if (!f) throw problem("unexpected answer");
     let air = null;
     try { air = parseAir(await getText(airUrl(point))); } catch (e) { air = null; }
@@ -448,7 +474,7 @@ function loadLine(l, now) {
     case "cache": return "cache hit, " + age(l.w) + " old" + (l.moved >= 1 ? ", moved " + Math.trunc(l.moved) + " km" : "");
     case "spaced": return "not asked (" + l.reason + "), last ask under 10 min ago" + kept(l.w);
     case "rate_limited": return "Open-Meteo rate limit, waiting (" + l.reason + ")" + kept(l.w);
-    case "fetched": return "fetched from Open-Meteo (" + l.reason + "): " + l.w.hours.length + " h, " + l.w.quarters.length + " quarters, " + (l.w.air.length ? "air " + l.w.air.length + " h" : "no air quality");
+    case "fetched": return "fetched from Open-Meteo (" + l.reason + "): " + l.w.hours.length + " h, " + stepsText(l.w.quarters) + ", " + (l.w.air.length ? "air " + l.w.air.length + " h" : "no air quality");
     default: return "forecast failed: " + l.problem + " (" + l.reason + ")" + kept(l.w);
   }
 }
@@ -460,7 +486,7 @@ async function rainCheck(point, mainAt, now) {
   if (!point) return { kind: "no_location", data: here };
   if (limited(now)) return { kind: "rate_limited", data: here };
   try {
-    const qs = parseQuarters(obj(await getText(rainUrl(point))));
+    const qs = parseQuarters(obj(await getText(rainUrl(point, modelsNow(now)))));
     if (!qs) throw problem("unexpected answer");
     const data = { lat: point.lat, lon: point.lon, at: now, quarters: qs };
     storage.shared.set("rain", data);
@@ -599,7 +625,7 @@ async function tick(why) {
   // The forecast just failed, was spaced or asked to wait: no second request to the same service this run.
   const r = l.kind === "failed" || l.kind === "rate_limited" || l.kind === "spaced" ? { kind: "skipped", data: shared("rain") } : await rainCheck(point, (shared("w") || {}).at ?? null, now);
   if (r.kind === "failed") log("rain check failed: " + r.problem);
-  else if (r.kind === "fetched") log("rain check: " + r.data.quarters.length + " quarters");
+  else if (r.kind === "fetched") log("rain check: " + stepsText(r.data.quarters));
   const w = merge(l.w, r.data || shared("rain"));
   const asked = w ? latest(r.data && km(r.data, w) <= MOVE_KM ? r.data.at : null, w.at) : null;
   const holdUntil = asked != null && validUntil(asked) > now ? validUntil(asked) : null;

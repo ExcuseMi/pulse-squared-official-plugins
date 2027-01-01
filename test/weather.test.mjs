@@ -1,7 +1,8 @@
 // node --test test/*.test.mjs  (runs weather/index.js in a vm with stubs of the app's plugin API)
 // The "parity" tests take the inputs and expected values of the app's own weather tests (WeatherFactsTest,
 // WeatherFactSetTest, RainAheadTest, DayNotesTest, OpenMeteoWeatherTest, RainCheckTest, WeatherLoaderTest) on the same
-// hand-made Open-Meteo answers (test/fixtures, a made-up place at UTC+2, 14 and 15 April 2026).
+// hand-made Open-Meteo answers (test/fixtures, a made-up place at UTC+2, 14 and 15 April 2026), with the rain of a step or
+// an hour at its end, as Open-Meteo names it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -134,7 +135,7 @@ test("parity: parses air quality and pollen with nulls", () => {
 
 test("parity: a forecast without quarters has none; an error or other shape is no answer", () => {
   const { ctx } = plugin();
-  const f = ctx.parseForecast('{"utc_offset_seconds":0,"hourly":{"time":[1776117600],"precipitation":[null],"temperature_2m":[4.1]}}');
+  const f = ctx.parseForecast('{"utc_offset_seconds":0,"hourly":{"time":[1776117600,1776121200],"precipitation":[1,null],"temperature_2m":[4.1,5]}}');
   assert.equal(f.quarters.length, 0);
   assert.equal(f.hours[0].mm, null);
   assert.equal(f.hours[0].gust, null);
@@ -153,12 +154,12 @@ test("parity: requests are compact, coarse and only to Open-Meteo", () => {
   const p = { lat: 45, lon: 10.05 };
   const f = ctx.forecastUrl(p);
   assert.ok(f.startsWith("https://api.open-meteo.com/v1/forecast?latitude=45&longitude=10.05&"));
-  assert.ok(f.includes("minutely_15=precipitation&forecast_minutely_15=24") && f.includes("forecast_hours=48") && !f.includes("forecast_days") && f.includes("timeformat=unixtime"));
+  assert.ok(f.includes("minutely_15=precipitation&forecast_minutely_15=25") && f.includes("forecast_hours=49") && !f.includes("forecast_days") && f.includes("timeformat=unixtime"));
   const a = ctx.airUrl(p);
   assert.ok(a.startsWith("https://air-quality-api.open-meteo.com/v1/air-quality?latitude=45&longitude=10.05&"));
   assert.ok(a.includes("european_aqi,alder_pollen,birch_pollen,grass_pollen,mugwort_pollen,olive_pollen,ragweed_pollen") && a.includes("forecast_hours=24"));
   const r = ctx.rainUrl(p);
-  assert.ok(r.includes("minutely_15=precipitation&forecast_minutely_15=8") && !r.includes("hourly"));
+  assert.ok(r.includes("minutely_15=precipitation&forecast_minutely_15=9") && !r.includes("hourly"));
   const manifest = fs.readFileSync(new URL("manifest.yaml", dir), "utf8");
   assert.match(manifest, /fetch: \[api\.open-meteo\.com, air-quality-api\.open-meteo\.com\]/);
   for (const host of code.match(/https:\/\/[^/"]+/g)) assert.ok(["https://api.open-meteo.com", "https://air-quality-api.open-meteo.com"].includes(host), host);
@@ -307,14 +308,14 @@ function sky(from, text) {
   const q0 = from / 1000, h0 = Math.floor(q0 / 3600) * 3600, n = Math.max(24, text.length);
   const steps = Array.from({ length: n }, (_, i) => ({ t: q0 + i * 900, k: text[i] ?? "." }));
   const inHour = (t, k) => steps.some((x) => x.k === k && x.t >= t && x.t < t + 3600);
-  const time = Array.from({ length: 48 }, (_, i) => h0 + i * 3600);
+  const time = Array.from({ length: 49 }, (_, i) => h0 + i * 3600);
   return {
     utc_offset_seconds: OFF,
     hourly: {
       time, precipitation: time.map(() => 0), precipitation_probability: time.map(() => 0), temperature_2m: time.map(() => 8), wind_gusts_10m: time.map(() => 10),
-      snowfall: time.map((t) => (inHour(t, "s") ? 0.5 : 0)), weather_code: time.map((t) => (inHour(t, "h") ? 96 : 3)),
+      snowfall: time.map((t) => (inHour(t - 3600, "s") ? 0.5 : 0)), weather_code: time.map((t) => (inHour(t - 3600, "h") ? 96 : 3)),
     },
-    minutely_15: { time: steps.map((x) => x.t), precipitation: steps.map((x) => (x.k === "." ? 0 : 0.6)) },
+    minutely_15: { time: steps.map((x) => x.t + 900), precipitation: steps.map((x) => (x.k === "." ? 0 : 0.6)) },
   };
 }
 // The kept forecast made of it, and its moments as [key, kind, at, end].
@@ -440,7 +441,7 @@ test("manifest: the moment precipitation as the interface describes it, the rain
   assert.match(MANIFEST, /\{id: before, type: duration, picks: \[15, 30, 60, 120, 180\]/);
   assert.doesNotMatch(MANIFEST, /rain_starts|settings:|how_early|say_dry|watch\.notify|^  sources:/m);
   assert.match(MANIFEST, /^spi: 0\.5\.0$/m);
-  assert.match(MANIFEST, /^version: 0\.2\.3$/m);
+  assert.match(MANIFEST, /^version: 0\.2\.4$/m);
   for (const k of ["any", "rain", "snow", "hail"]) assert.ok(EN["k_" + k] && NL["k_" + k], k);
 });
 
@@ -449,8 +450,8 @@ test("suggestion: rain within 15 min while not home and not asleep, a watch mess
   assert.match(MANIFEST, /\{key: "app:places\/at", args: [^\n]*not: true\}/);
   assert.match(MANIFEST, /\{key: "app:sleep\/asleep", not: true\}/);
   assert.match(MANIFEST, /steps: \[\{key: "app:watch\/message", args: \{title: sg_rain_msg_title, text: sg_rain_msg_text\}\}\]/);
-  assert.equal(EN.sg_rain_msg_title, "{kind} at {start}");
-  assert.equal(NL.sg_rain_msg_title, "{kind} om {start}");
+  assert.equal(EN.sg_rain_msg_title, "{kind} about {start}");
+  assert.equal(NL.sg_rain_msg_title, "{kind} rond {start}");
 });
 
 // ---------------- Triggers ----------------
@@ -580,9 +581,9 @@ test("a tick fetches forecast and air, sets every fact with its validity, shows 
   assert.equal(h.conditions.pollen_high_olive.value, null);
   assert.equal(h.shown.length, 1);
   const list = h.shown[0].find((b) => b.type === "list");
-  assert.deepEqual([...list.items.slice(0, 2).map((i) => i.trailing)], ["No", "in 265 min"]);
+  assert.deepEqual([...list.items.slice(0, 2).map((i) => i.trailing)], ["No", "in about 265 min"]);
   assert.ok(h.logs.some((l) => l.startsWith("facts: raining no, rain_at in 265 min,")), h.logs.join("\n"));
-  assert.ok(h.logs.some((l) => l.startsWith("fetched from Open-Meteo (no kept data): 48 h, 24 quarters, air 48 h")));
+  assert.ok(h.logs.some((l) => l.startsWith("fetched from Open-Meteo (no kept data): 48 h, 24 quarters (0 from 15-minute models), air 48 h")));
   // The hourly run: birch pollen high today; nothing sent to the watch.
   assert.deepEqual(h.fired.map((f) => f.id), ["pollen_high_today"]);
   assert.deepEqual(JSON.parse(JSON.stringify(h.fired[0].f)), { key: "2026-04-14", values: { types: "birch" }, attrs: { kinds: ["birch"] } });
@@ -599,7 +600,7 @@ test("the cache serves within the hour; the rain check asks once per quarter", a
   h.later(10); // 09:16: a new quarter, the small request
   await h.tick();
   assert.equal(h.requests.length, 3);
-  assert.ok(h.requests[2].includes("forecast_minutely_15=8"));
+  assert.ok(h.requests[2].includes("forecast_minutely_15=9"));
   h.later(45); // 10:01: an hour old, the full forecast (it holds the steps too)
   await h.tick();
   assert.equal(h.requests.length, 5);
@@ -614,7 +615,7 @@ test("a tick: the rain check moves a spell's start, the moments are published ag
   assert.equal(h.conditions.rain_at.value, at(13, 45));
   assert.equal(h.published[0].list[0].at, at(13, 45));
   h.later(15); // 13:35: the steps now say 13:30 dry, 13:45 dry, so the spell starts with the hours at 14:00
-  h.route = () => ok(JSON.stringify({ utc_offset_seconds: 7200, minutely_15: { time: [hour(13) + 1800, hour(13) + 2700], precipitation: [0, 0] } }));
+  h.route = () => ok(JSON.stringify({ utc_offset_seconds: 7200, minutely_15: { time: [hour(13) + 2700, hour(14)], precipitation: [0, 0] } }));
   await h.tick();
   assert.equal(h.published.length, 2);
   assert.equal(h.published[1].list[0].at, at(14));
@@ -831,9 +832,10 @@ test("a run on a full Open-Meteo answer is quick (well under the phone's 200 ms)
   const forecast = fs.readFileSync(new URL("fixtures/full-forecast.json", import.meta.url), "utf8");
   const air = fs.readFileSync(new URL("fixtures/full-air.json", import.meta.url), "utf8");
   const start = JSON.parse(forecast).minutely_15.time[0] * 1000;
+  const three = threeModels(forecast);
   const times = [];
   for (let i = 0; i < 5; i++) {
-    const h = plugin({ now: start + 5 * 60000, route: (url) => ok(url.includes("air-quality") ? air : forecast), morning: "00:00" });
+    const h = plugin({ now: start + 5 * 60000, route: (url) => ok(url.includes("air-quality") ? air : three), morning: "00:00" });
     const t0 = performance.now();
     await h.tick();
     times.push(performance.now() - t0);
@@ -841,4 +843,117 @@ test("a run on a full Open-Meteo answer is quick (well under the phone's 200 ms)
     assert.equal(h.condSets.length, 12);
   }
   assert.ok(Math.max(...times) < 40, times.map((t) => t.toFixed(1)).join(", ") + " ms");
+});
+
+// ---------------- Rain steps from the 15-minute models ----------------
+
+const ICON = "dwd_icon_d2", AROME = "meteofrance_arome_france_hd_15min";
+// A one-model answer as Open-Meteo gives it for three models: every value by model, here all the same.
+function threeModels(text) {
+  const o = JSON.parse(text);
+  for (const g of ["hourly", "minutely_15"]) {
+    const out = { time: o[g].time };
+    for (const m of ["best_match", ICON, AROME]) for (const k of Object.keys(o[g])) if (k !== "time") out[k + "_" + m] = o[g][k];
+    o[g] = out;
+  }
+  return JSON.stringify(o);
+}
+// A made-up answer from the quarter [from]: each list the steps (mm) after it, models left out as Open-Meteo does.
+function steps(from, { best, icon, arome }) {
+  const n = Math.max(...[best, icon, arome].map((a) => (a ? a.length : 0)));
+  const fill = (a) => Array.from({ length: n + 1 }, (_, i) => (i === 0 ? 0 : a[i - 1] ?? null));
+  const q = { time: Array.from({ length: n + 1 }, (_, i) => from / 1000 + i * 900) };
+  if (!icon && !arome) q.precipitation = fill(best);
+  else {
+    q.precipitation_best_match = fill(best);
+    if (icon) q["precipitation_" + ICON] = fill(icon);
+    if (arome) q["precipitation_" + AROME] = fill(arome);
+  }
+  const h0 = Math.floor(from / 3600000) * 3600, time = Array.from({ length: 49 }, (_, i) => h0 + i * 3600);
+  const s = icon || arome ? "_best_match" : "";
+  return JSON.stringify({ utc_offset_seconds: OFF, minutely_15: q, hourly: { time, ["precipitation" + s]: time.map(() => 0), ["precipitation_probability" + s]: time.map(() => 0), ["temperature_2m" + s]: time.map(() => 8) } });
+}
+const wetFrom = (ctx, text, now) => { const f = ctx.parseForecast(text); return [...ctx.spellMoments({ lat: 45, lon: 10, at: now, off: OFF, hours: f.hours, quarters: f.quarters, air: [] }, now)].map((m) => [m.at, m.end]); };
+const SPLIT = [0, 0, 0, 0, 0.63, 0.63, 0.63, 0.63, 0, 0, 0, 0];
+
+test("rain models: both requests name them, in one request each", () => {
+  const { ctx } = plugin();
+  for (const u of [ctx.forecastUrl({ lat: 45, lon: 10 }), ctx.rainUrl({ lat: 45, lon: 10 })]) assert.ok(u.endsWith("&models=best_match," + ICON + "," + AROME), u);
+  assert.ok(!ctx.rainUrl({ lat: 45, lon: 10 }, "").includes("models"));
+});
+
+test("rain models: a step is named by its end, so rain in the step 10:15 starts at 10:00", () => {
+  const { ctx } = plugin();
+  const q = ctx.parseQuarters({ minutely_15: { time: [hour(10), hour(10) + 900], precipitation: [0, 0.4] } });
+  assert.deepEqual([...q].map((x) => ({ ...x })), [{ t: hour(10) - 900, mm: 0 }, { t: hour(10), mm: 0.4 }]);
+  const f = ctx.parseForecast(JSON.stringify({ hourly: { time: [hour(9), hour(10), hour(11)], precipitation: [0, 0, 2], snowfall: [0, 0, 1], weather_code: [3, 3, 96], temperature_2m: [5, 6, 7] } }));
+  assert.deepEqual([...f.hours].map((x) => [x.t, x.mm, x.snow, x.code, x.temp].join()), [[hour(9), 0, 0, 3, 5].join(), [hour(10), 2, 1, 96, 6].join()]);
+});
+
+test("rain models: the mean of the two, from 0.1 mm; real steps give the quarter, split hours the hour", () => {
+  const { ctx } = plugin();
+  const from = (o) => wetFrom(ctx, steps(at(9), { best: SPLIT, ...o }), at(9));
+  assert.deepEqual(from({}), [[at(10), at(11)]], "only hours: the hour");
+  assert.deepEqual(from({ icon: [0, 0, 0.1, 0.4, 0.3, 0, 0, 0, 0, 0, 0, 0], arome: [0, 0, 0, 0.2, 0.5, 0.1, 0, 0, 0, 0, 0, 0] }), [[at(9, 45), at(10, 15)]]);
+  assert.deepEqual(from({ icon: [0, 0, 0.1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0], arome: Array(12).fill(0) }), [], "0.05 mm is dry");
+  assert.deepEqual(from({ icon: [0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], arome: [0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }), [[at(9, 15), at(9, 30)]]);
+});
+
+test("rain models: one missing, or null for some or all steps", () => {
+  const { ctx } = plugin();
+  const own = [0, 0.2, 0.2, 0, 0, 0, 0, 0, 0, 0, 0, 0], none = Array(12).fill(null);
+  const from = (o) => wetFrom(ctx, steps(at(9), { best: SPLIT, ...o }), at(9));
+  for (const o of [{ icon: own }, { arome: own }, { icon: own, arome: none }, { icon: none, arome: own }]) assert.deepEqual(from(o), [[at(9, 15), at(9, 45)]], JSON.stringify(o));
+  assert.deepEqual(from({ icon: none, arome: none }), [[at(10), at(11)]], "best_match");
+  // AROME ends after some steps: ICON goes on alone.
+  assert.deepEqual(from({ icon: [0, 0, 0, 0, 0, 0, 0.1, 0.1, 0, 0, 0, 0], arome: [0, 0, 0, 0] }), [[at(10, 30), at(11)]]);
+});
+
+test("rain models: another model in the next run gives no second message for the same rain", async () => {
+  const h = plugin({ uses: [] });
+  const run = async (now, o) => { h.now = now; const q = Math.floor(now / 900000) * 900000; h.route = (url) => ok(url.includes("air-quality") ? AIR : steps(q, o)); await h.tick(); };
+  const ahead = () => brief(h.published[h.published.length - 1].list);
+  const pad = (a) => [...a, ...Array(24 - a.length).fill(0)];
+  await run(at(9, 46), { best: pad([0, 0.5, 0.5, 0.5, 0.5]) });
+  assert.deepEqual(ahead(), [["spell", "rain", at(10), at(11)]]);
+  // The models come back with their own start: one spell, the same key, moved less than the app's 90 min.
+  await run(at(10, 1), { best: pad([0.5, 0.5, 0.5, 0.5]), icon: pad([0, 0, 0.3, 0.3]), arome: pad([0, 0, 0.3]) });
+  assert.deepEqual(ahead(), [["spell", "rain", at(10, 30), at(11)]]);
+  await run(at(10, 31), { best: pad([0.5, 0.5]), icon: pad([0.3, 0.3]), arome: pad([0.3]) });
+  assert.deepEqual(ahead(), []);
+  assert.equal(h.conditions.raining.value, true);
+  // Without AROME dry now and wet again at 11:15, then best_match alone from 11:00: the rain it was.
+  await run(at(10, 47), { best: pad([0.5]), icon: pad([0, 0, 0.3, 0.3]) });
+  assert.deepEqual(ahead(), []);
+  await run(at(10, 50), { best: pad([0, 0.5, 0.5, 0.5, 0.5]) });
+  await run(at(11, 1), { best: pad([0, 0.5, 0.5, 0.5]) });
+  assert.deepEqual(ahead(), []);
+});
+
+test("rain models: refused (HTTP 400) is one failed request, then best_match alone for a day", async () => {
+  const answer = (url) => (url.includes("air-quality") ? ok(AIR) : url.includes("&models=") ? ok('{"error":true,"reason":"Invalid value"}', 400) : ok(FORECAST));
+  const h = plugin({ now: at(9, 1), route: answer });
+  await h.tick();
+  assert.equal(h.requests.length, 1);
+  assert.ok(h.logs.some((l) => l.startsWith("forecast failed: HTTP 400, the next request is without")), h.logs.join("\n"));
+  h.later(15);
+  await h.tick();
+  assert.equal(h.requests.length, 3);
+  assert.equal(h.conditions.rain_at.value, at(13, 45));
+  h.later(15);
+  await h.tick();
+  assert.ok(!h.requests[3].includes("models"));
+  // The small request refused: the kept steps stay, the next one is without the models.
+  const r = plugin({ now: at(9, 1) });
+  await r.tick();
+  r.route = answer;
+  r.later(15);
+  await r.tick();
+  assert.equal(r.requests.length, 3);
+  assert.equal(r.conditions.rain_at.value, at(13, 45));
+  r.later(15);
+  await r.tick();
+  assert.ok(!r.requests[3].includes("models"));
+  assert.equal(r.ctx.modelsNow(at(9, 15, 1)), "");
+  assert.ok(r.ctx.modelsNow(at(9, 16, 1)).includes(ICON));
 });
